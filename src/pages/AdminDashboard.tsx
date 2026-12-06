@@ -5761,9 +5761,12 @@ export default function AdminDashboard() {
                                 Render Free-তে SMTP timeout এড়াতে ১ মিনিটে আপনার নিজের Gmail দিয়ে ফ্রি HTTPS Email সেটআপ:
                               </p>
                               <p>
-                                ১) <span className="font-mono font-bold">script.google.com</span> খুলে <strong>New project</strong> দিন এবং নিচের কোড পেস্ট করুন → ২) <strong>Deploy → New deployment → Web app</strong> (Who has access: <strong>Anyone</strong>) → ৩) পাওয়া URL-টি উপরের ঘরে বসিয়ে Save করুন।
+                                ১) <span className="font-mono font-bold">script.google.com</span> খুলে <strong>New project</strong>-এ নিচের কোড পেস্ট করুন → ২) <strong>Deploy → New deployment → Web app</strong> (Who has access: <strong>Anyone</strong>) দিন। Authorize করার সময় <em>&ldquo;Google hasn&rsquo;t verified this app&rdquo;</em> দেখালে নিচে <strong>Advanced → Go to Untitled project (unsafe) → Allow</strong> চাপুন (এটি শুধু আপনার নিজের স্ক্রিপ্ট বলে দেখায়; স্টুডেন্টরা কখনোই দেখবে না) → ৩) পাওয়া <span className="font-mono">/exec</span> URL-টি কপি করে উপরের ঘরে বসিয়ে Save করুন (লিংকটি আলাদা ব্রাউজারে ওপেন করে রাখার দরকার নেই)।
                               </p>
-                              <pre className="p-2.5 rounded-lg bg-slate-950 text-emerald-300 font-mono text-[10px] overflow-x-auto select-all">{`function doPost(e) {
+                              <pre className="p-2.5 rounded-lg bg-slate-950 text-emerald-300 font-mono text-[10px] overflow-x-auto select-all">{`function doGet() {
+  return ContentService.createTextOutput(JSON.stringify({ ok: true, status: 'Email Relay Ready' })).setMimeType(ContentService.MimeType.JSON);
+}
+function doPost(e) {
   var d = JSON.parse(e.postData.contents);
   GmailApp.sendEmail(d.to, d.subject, d.text, { htmlBody: d.html, name: d.fromName || 'Unknown Of Physics' });
   return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);

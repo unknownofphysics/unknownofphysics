@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import nodemailer from 'nodemailer';
+import { dispatchOtpEmail, dispatchOtpSms } from '../otp/senderConfig.ts';
 
 export type PaymentChannel = 'BKASH' | 'NAGAD' | 'ATM_CARD' | 'BANK';
 
@@ -33,43 +33,6 @@ function getChallengeSecret(): string {
 }
 
 const challenges = new Map<string, GatewayChallengeRecord>();
-
-let smtpPool: ReturnType<typeof nodemailer.createTransport> | null = null;
-let smtpSig = '';
-
-function isSmtpConfigured(): boolean {
-  return Boolean(
-    process.env.SMTP_HOST?.trim() &&
-      process.env.SMTP_USER?.trim() &&
-      process.env.SMTP_PASS?.trim()
-  );
-}
-
-function getPooledTransporter(): ReturnType<typeof nodemailer.createTransport> | null {
-  if (!isSmtpConfigured()) return null;
-  const host = process.env.SMTP_HOST!.trim();
-  const port = Number(process.env.SMTP_PORT) || 587;
-  const user = process.env.SMTP_USER!.trim();
-  const pass = process.env.SMTP_PASS!.trim();
-  const sig = `${host}:${port}:${user}:${pass.length}`;
-
-  if (!smtpPool || smtpSig !== sig) {
-    smtpPool = nodemailer.createTransport({
-      pool: true,
-      maxConnections: 4,
-      maxMessages: 100,
-      host,
-      port,
-      secure: port === 465,
-      connectionTimeout: 6000,
-      greetingTimeout: 6000,
-      socketTimeout: 8000,
-      auth: { user, pass },
-    });
-    smtpSig = sig;
-  }
-  return smtpPool;
-}
 
 function pruneExpiredChallenges(): void {
   const now = Date.now();
@@ -152,74 +115,28 @@ async function dispatchGatewayOtp(params: {
 }): Promise<{ deliveredVia: 'SMS_GATEWAY' | 'SMTP' | 'PREVIEW_FALLBACK'; previewCode?: string }> {
   const { channel, mobileTarget, notifyEmail, maskedTarget, amount, courseTitle, otpCode } = params;
 
-  if ((channel === 'BKASH' || channel === 'NAGAD') && mobileTarget && process.env.SMS_WEBHOOK_URL?.trim()) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4500);
-      const res = await fetch(process.env.SMS_WEBHOOK_URL.trim(), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(process.env.SMS_API_KEY
-            ? { Authorization: `Bearer ${process.env.SMS_API_KEY.trim()}` }
-            : {}),
-        },
-        body: JSON.stringify({
-          to: mobileTarget,
-          message: `Unknown Of Physics ${getChannelLabel(channel)} Payment OTP: ${otpCode} for BDT ${amount}. Valid for 5 mins.`,
-        }),
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-      if (res.ok) {
-        return { deliveredVia: 'SMS_GATEWAY' };
-      }
-    } catch (err) {
-      console.warn('[Payment OTP SMS Warning] Falling back:', err);
+  if ((channel === 'BKASH' || channel === 'NAGAD') && mobileTarget) {
+    const smsRes = await dispatchOtpSms({
+      toPhone: mobileTarget,
+      otpCode,
+      portalLabel: `Unknown Of Physics ${getChannelLabel(channel)} (BDT ${amount})`,
+    });
+    if (smsRes.deliveredVia === 'SMS_GATEWAY') {
+      return { deliveredVia: 'SMS_GATEWAY' };
     }
   }
 
   const cleanEmail = String(notifyEmail || '').trim().toLowerCase();
   if (cleanEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) && !cleanEmail.endsWith('@uop-mobile.com')) {
-    const transporter = getPooledTransporter();
-    if (transporter) {
-      const safeCourseTitle = courseTitle
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
-      const safeMasked = maskedTarget
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
-      const fromAddress =
-        process.env.SMTP_FROM?.trim() ||
-        `"Unknown Of Physics" <${process.env.SMTP_USER!.trim()}>`;
-      try {
-        await Promise.race([
-          transporter.sendMail({
-            from: fromAddress,
-            to: cleanEmail,
-            subject: `Unknown Of Physics — ${getChannelLabel(channel)} Payment Verification Code`,
-            text: `Your payment verification code for "${courseTitle}" (BDT ${amount}, ${maskedTarget}) is: ${otpCode}. Valid for 5 minutes.`,
-            html: `
-              <div style="font-family: 'Plus Jakarta Sans', Arial, sans-serif; background:#0b1120; color:#f8fafc; padding:28px; border-radius:16px; max-width:480px; margin:0 auto;">
-                <p style="font-size:11px; letter-spacing:0.15em; text-transform:uppercase; color:#60a5fa; margin:0 0 8px;">Unknown Of Physics · Payment Gateway</p>
-                <h2 style="margin:0 0 12px; font-size:20px; color:#ffffff;">${getChannelLabel(channel)} Verification Code</h2>
-                <p style="color:#94a3b8; font-size:13px; line-height:1.5;">কোর্স: <strong style="color:#ffffff;">${safeCourseTitle}</strong> · পরিমাণ: <strong style="color:#34d399;">৳${amount}</strong></p>
-                <p style="color:#94a3b8; font-size:12px;">অ্যাকাউন্ট: ${safeMasked}</p>
-                <div style="margin:20px 0; padding:16px 20px; background:#111827; border:1px solid rgba(255,255,255,0.12); border-radius:12px; text-align:center; font-family:monospace; font-size:30px; font-weight:700; letter-spacing:8px; color:#ffffff;">
-                  ${otpCode}
-                </div>
-                <p style="color:#64748b; font-size:12px;">এই ৬-সংখ্যার কোড এবং আপনার ${getChannelLabel(channel)} পিন/পাসওয়ার্ড দিয়ে পেমেন্ট সম্পন্ন করুন।</p>
-              </div>
-            `,
-          }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error('SMTP timeout')), 7000)),
-        ]);
-        return { deliveredVia: 'SMTP' };
-      } catch (err) {
-        console.warn('[Payment OTP SMTP Warning] Falling back cleanly:', err);
-      }
+    const emailRes = await dispatchOtpEmail({
+      to: cleanEmail,
+      otpCode,
+      subject: `Unknown Of Physics — ${getChannelLabel(channel)} Payment Verification Code`,
+      portalLabel: 'Unknown Of Physics · Payment Gateway',
+      introText: `Course: "${courseTitle}" · Amount: BDT ${amount} · Account: ${maskedTarget}`,
+    });
+    if (emailRes.deliveredVia === 'SMTP') {
+      return { deliveredVia: 'SMTP' };
     }
   }
 
