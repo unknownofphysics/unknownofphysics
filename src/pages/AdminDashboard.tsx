@@ -2549,8 +2549,8 @@ export default function AdminDashboard() {
                   return (
                   <div key={course.id} className="p-6 sm:p-8 flex flex-col md:flex-row items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors gap-6">
                      <div className="flex items-center gap-6 flex-1 min-w-0">
-                        <div className="w-20 h-20 bg-slate-100 dark:bg-slate-800 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 relative shrink-0">
-                           {course.imageUrl ? <img src={course.imageUrl} className="w-full h-full object-cover" /> : <ImageIcon className="w-6 h-6 text-slate-300 absolute inset-0 m-auto" />}
+                        <div className="w-20 h-20 bg-white dark:bg-slate-900 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 relative shrink-0 p-1 flex items-center justify-center">
+                           {course.imageUrl ? <img src={course.imageUrl} className="w-full h-full object-contain" /> : <ImageIcon className="w-6 h-6 text-slate-300 absolute inset-0 m-auto" />}
                         </div>
                         <div className="min-w-0">
                            <h3 className="text-xl font-black text-slate-900 dark:text-white tracking-tight truncate">{course.title}</h3>
@@ -4759,9 +4759,9 @@ export default function AdminDashboard() {
                         {/* FREE COURSE Folder Logo */}
                         <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200 dark:border-slate-800 space-y-4">
                           <div className="flex items-center gap-4">
-                            <div className="w-16 h-16 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center overflow-hidden shrink-0">
+                            <div className="w-16 h-16 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 flex items-center justify-center overflow-hidden shrink-0 p-1">
                               {siteSettings.freeFolderLogoUrl ? (
-                                <img src={siteSettings.freeFolderLogoUrl} alt="FREE COURSE Logo" className="w-full h-full object-cover" />
+                                <img src={siteSettings.freeFolderLogoUrl} alt="FREE COURSE Logo" className="w-full h-full object-contain" />
                               ) : (
                                 <FolderOpen className="w-7 h-7 text-emerald-600 dark:text-emerald-400" />
                               )}
@@ -4798,9 +4798,9 @@ export default function AdminDashboard() {
                         {/* PAID COURSE Folder Logo */}
                         <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200 dark:border-slate-800 space-y-4">
                           <div className="flex items-center gap-4">
-                            <div className="w-16 h-16 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 flex items-center justify-center overflow-hidden shrink-0">
+                            <div className="w-16 h-16 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 flex items-center justify-center overflow-hidden shrink-0 p-1">
                               {siteSettings.paidFolderLogoUrl ? (
-                                <img src={siteSettings.paidFolderLogoUrl} alt="PAID COURSE Logo" className="w-full h-full object-cover" />
+                                <img src={siteSettings.paidFolderLogoUrl} alt="PAID COURSE Logo" className="w-full h-full object-contain" />
                               ) : (
                                 <FolderOpen className="w-7 h-7 text-indigo-600 dark:text-indigo-400" />
                               )}
@@ -4857,13 +4857,13 @@ export default function AdminDashboard() {
                                 className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200 dark:border-slate-800 space-y-3"
                               >
                                 <div className="flex items-center gap-3">
-                                  <div className="w-12 h-12 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center overflow-hidden shrink-0">
+                                  <div className="w-12 h-12 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center overflow-hidden shrink-0 p-1">
                                     {currentUrl ? (
                                       <img
                                         src={currentUrl}
                                         alt={cat.enLabel}
                                         referrerPolicy="no-referrer"
-                                        className="w-full h-full object-cover"
+                                        className="w-full h-full object-contain"
                                       />
                                     ) : (
                                       <FolderOpen className="w-5 h-5 text-blue-600 dark:text-blue-400" />
@@ -6266,8 +6266,8 @@ function doPost(e) {
               
               <div className="mb-8 flex flex-col items-center">
                  <div className="relative group">
-                    <div className="w-32 h-32 bg-slate-100 dark:bg-slate-800 rounded-2xl overflow-hidden border-2 border-slate-200 dark:border-slate-700 shadow-inner relative">
-                       {editingItem.imageUrl ? <img src={editingItem.imageUrl} className="w-full h-full object-cover" /> : <ImageIcon className="w-7 h-7 text-slate-400 dark:text-slate-500 absolute inset-0 m-auto" />}
+                    <div className={`${activeTab === 'courses' ? 'w-44 h-32 p-1.5 bg-white dark:bg-slate-900' : 'w-32 h-32 bg-slate-100 dark:bg-slate-800'} rounded-2xl overflow-hidden border-2 border-slate-200 dark:border-slate-700 shadow-inner relative flex items-center justify-center`}>
+                       {editingItem.imageUrl ? <img src={editingItem.imageUrl} className={`w-full h-full ${activeTab === 'courses' ? 'object-contain' : 'object-cover object-top'}`} /> : <ImageIcon className="w-7 h-7 text-slate-400 dark:text-slate-500 absolute inset-0 m-auto" />}
                     </div>
                     <label className="absolute -bottom-2 -right-2 p-2.5 bg-blue-600 text-white rounded-xl cursor-pointer shadow-lg hover:bg-blue-700 transition-all">
                        <Camera size={16} />
@@ -6609,13 +6609,13 @@ function doPost(e) {
                     className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/50 border border-slate-200 dark:border-slate-800 space-y-3"
                   >
                     <div className="flex items-center gap-3">
-                      <div className="w-14 h-14 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center overflow-hidden shrink-0">
+                      <div className="w-14 h-14 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center overflow-hidden shrink-0 p-1">
                         {currentUrl ? (
                           <img
                             src={currentUrl}
                             alt={cat.enLabel}
                             referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
+                            className="w-full h-full object-contain"
                           />
                         ) : (
                           <FolderOpen className="w-6 h-6 text-blue-600 dark:text-blue-400" />

@@ -368,7 +368,7 @@ export default function CoursesPage() {
                       <img
                         src={siteSettings.freeFolderLogoUrl}
                         alt="FREE COURSE Logo"
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-contain p-1"
                       />
                     ) : (
                       <Folder className="w-7 h-7" />
@@ -414,7 +414,7 @@ export default function CoursesPage() {
                       <img
                         src={siteSettings.paidFolderLogoUrl}
                         alt="PAID COURSE Logo"
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-contain p-1"
                       />
                     ) : (
                       <Folder className="w-7 h-7" />
@@ -481,7 +481,7 @@ export default function CoursesPage() {
                       key={cat.id}
                       type="button"
                       onClick={() => handleOpenFolder('ALL', cat.id)}
-                      className="relative aspect-square rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-500 flex flex-col justify-between text-left transition-all shadow-xs hover:shadow-md group overflow-hidden"
+                      className="relative rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-500 flex flex-col justify-between text-left transition-all shadow-xs hover:shadow-md group overflow-hidden"
                     >
                       <div
                         aria-hidden="true"
@@ -496,7 +496,7 @@ export default function CoursesPage() {
                         </span>
                       </div>
 
-                      <div className="flex-1 w-full min-h-0 flex items-center justify-center overflow-hidden bg-white dark:bg-slate-950/40">
+                      <div className="aspect-square w-full p-2.5 flex items-center justify-center overflow-hidden bg-white dark:bg-slate-950/40 relative">
                         {showLogo ? (
                           <img
                             src={logoUrl}
@@ -508,7 +508,7 @@ export default function CoursesPage() {
                                 [`cat_root_${cat.id}`]: true,
                               }))
                             }
-                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
+                            className="w-full h-full object-contain group-hover:scale-[1.03] transition-transform duration-200"
                           />
                         ) : (
                           <div className="w-full h-full rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 flex items-center justify-center">
@@ -610,18 +610,27 @@ export default function CoursesPage() {
 
                       <div
                         onClick={() => handleEnrollAction(course)}
-                        className="aspect-[4/3] w-full bg-slate-900 overflow-hidden border-b border-slate-100 dark:border-slate-800 cursor-pointer relative"
+                        className="aspect-[16/10] w-full bg-slate-950 overflow-hidden border-b border-slate-100 dark:border-slate-800 cursor-pointer relative flex items-center justify-center"
                       >
                         {showImage ? (
-                          <img
-                            src={course.imageUrl}
-                            alt={course.title}
-                            referrerPolicy="no-referrer"
-                            onError={() =>
-                              setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
-                            }
-                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                          />
+                          <>
+                            <img
+                              src={course.imageUrl}
+                              alt=""
+                              aria-hidden="true"
+                              referrerPolicy="no-referrer"
+                              className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-40 pointer-events-none"
+                            />
+                            <img
+                              src={course.imageUrl}
+                              alt={course.title}
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
+                              }
+                              className="relative z-10 w-full h-full object-contain group-hover:scale-[1.03] transition-transform duration-300"
+                            />
+                          </>
                         ) : (
                           <div
                             className={`w-full h-full bg-gradient-to-br ${

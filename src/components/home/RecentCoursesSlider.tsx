@@ -171,18 +171,27 @@ export default function RecentCoursesSlider() {
             className="relative w-full h-[230px] sm:h-[360px] md:h-[450px] lg:h-[530px] xl:h-[580px] cursor-pointer group overflow-hidden"
           >
             {activeBannerHasImage ? (
-              <img
-                src={activeBanner.imageUrl}
-                alt={activeBanner.title}
-                referrerPolicy="no-referrer"
-                onError={() =>
-                  setBrokenImages((prev) => ({
-                    ...prev,
-                    [`banner_${activeBanner.id}`]: true,
-                  }))
-                }
-                className="relative z-10 w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-[1.015]"
-              />
+              <>
+                <img
+                  src={activeBanner.imageUrl}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-45 pointer-events-none"
+                />
+                <img
+                  src={activeBanner.imageUrl}
+                  alt={activeBanner.title}
+                  referrerPolicy="no-referrer"
+                  onError={() =>
+                    setBrokenImages((prev) => ({
+                      ...prev,
+                      [`banner_${activeBanner.id}`]: true,
+                    }))
+                  }
+                  className="relative z-10 w-full h-full object-contain object-center transition-transform duration-500 group-hover:scale-[1.015]"
+                />
+              </>
             ) : (
               <div
                 className={`w-full h-full bg-gradient-to-br ${
@@ -385,18 +394,28 @@ export default function RecentCoursesSlider() {
                       : 'border-slate-200 dark:border-slate-800 hover:border-rose-400 dark:hover:border-rose-600 hover:shadow-md'
                   }`}
                 >
-                  <div className="aspect-[16/10] w-full bg-slate-900 overflow-hidden border-b border-slate-100 dark:border-slate-800 relative">
+                  <div className="aspect-[16/10] w-full bg-slate-950 overflow-hidden border-b border-slate-100 dark:border-slate-800 relative flex items-center justify-center">
                     {showImage ? (
-                      <img
-                        src={course.imageUrl}
-                        alt={course.title}
-                        referrerPolicy="no-referrer"
-                        draggable={false}
-                        onError={() =>
-                          setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
-                        }
-                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                      />
+                      <>
+                        <img
+                          src={course.imageUrl}
+                          alt=""
+                          aria-hidden="true"
+                          referrerPolicy="no-referrer"
+                          draggable={false}
+                          className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-40 pointer-events-none"
+                        />
+                        <img
+                          src={course.imageUrl}
+                          alt={course.title}
+                          referrerPolicy="no-referrer"
+                          draggable={false}
+                          onError={() =>
+                            setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
+                          }
+                          className="relative z-10 w-full h-full object-contain group-hover:scale-[1.03] transition-transform duration-300"
+                        />
+                      </>
                     ) : (
                       <div
                         className={`w-full h-full bg-gradient-to-br ${

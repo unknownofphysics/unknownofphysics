@@ -731,20 +731,29 @@ export default function StudentCoursesDashboard() {
                 >
                   <div
                     onClick={() => navigate(`/dashboard/courses/${course.id}`)}
-                    className="aspect-[16/9] w-full bg-slate-900 overflow-hidden border-b border-slate-100 dark:border-slate-800 cursor-pointer relative"
+                    className="aspect-[16/10] w-full bg-slate-950 overflow-hidden border-b border-slate-100 dark:border-slate-800 cursor-pointer relative flex items-center justify-center"
                   >
                     {showImage ? (
-                      <img
-                        src={course.imageUrl}
-                        alt={course.title}
-                        referrerPolicy="no-referrer"
-                        onError={() =>
-                          setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
-                        }
-                        className={`w-full h-full object-cover ${
-                          !isActive ? 'opacity-60 grayscale' : ''
-                        }`}
-                      />
+                      <>
+                        <img
+                          src={course.imageUrl}
+                          alt=""
+                          aria-hidden="true"
+                          referrerPolicy="no-referrer"
+                          className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-40 pointer-events-none"
+                        />
+                        <img
+                          src={course.imageUrl}
+                          alt={course.title}
+                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
+                          }
+                          className={`relative z-10 w-full h-full object-contain ${
+                            !isActive ? 'opacity-60 grayscale' : ''
+                          }`}
+                        />
+                      </>
                     ) : (
                       <div
                         className={`w-full h-full bg-gradient-to-br ${

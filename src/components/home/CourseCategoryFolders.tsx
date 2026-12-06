@@ -330,7 +330,7 @@ export default function CourseCategoryFolders() {
                   type="button"
                   onClick={() => handleSelectFolder(cat.id)}
                   aria-pressed={isActive}
-                  className={`relative w-full aspect-square rounded-2xl border flex flex-col justify-between text-left transition-all overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 ${
+                  className={`relative w-full rounded-2xl border flex flex-col justify-between text-left transition-all overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 ${
                     isActive
                       ? theme.activeCard
                       : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-400 dark:hover:border-slate-600 shadow-xs hover:shadow-md'
@@ -356,8 +356,8 @@ export default function CourseCategoryFolders() {
                     </span>
                   </div>
 
-                  {/* Full-Area Logo Canvas Below Class Header (full-fill) */}
-                  <div className="flex-1 w-full min-h-0 flex items-center justify-center overflow-hidden bg-white dark:bg-slate-950/40">
+                  {/* True Square Full-Fit Logo Canvas (zero cropping) */}
+                  <div className="aspect-square w-full p-2.5 flex items-center justify-center overflow-hidden bg-white dark:bg-slate-950/40 relative">
                     {showLogo ? (
                       <img
                         src={logoUrl}
@@ -366,7 +366,7 @@ export default function CourseCategoryFolders() {
                         onError={() =>
                           setBrokenImages((prev) => ({ ...prev, [`cat_${cat.id}`]: true }))
                         }
-                        className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                        className="w-full h-full object-contain transition-transform duration-200 group-hover:scale-[1.03]"
                       />
                     ) : (
                       <div
@@ -481,18 +481,27 @@ export default function CourseCategoryFolders() {
 
                       <div
                         onClick={() => navigate(`/course/${course.id}`)}
-                        className="aspect-[16/10] w-full bg-slate-900 overflow-hidden border-b border-slate-200/80 dark:border-slate-800 cursor-pointer relative"
+                        className="aspect-[16/10] w-full bg-slate-950 overflow-hidden border-b border-slate-200/80 dark:border-slate-800 cursor-pointer relative flex items-center justify-center"
                       >
                         {showImage ? (
-                          <img
-                            src={course.imageUrl}
-                            alt={course.title}
-                            referrerPolicy="no-referrer"
-                            onError={() =>
-                              setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
-                            }
-                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                          />
+                          <>
+                            <img
+                              src={course.imageUrl}
+                              alt=""
+                              aria-hidden="true"
+                              referrerPolicy="no-referrer"
+                              className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-40 pointer-events-none"
+                            />
+                            <img
+                              src={course.imageUrl}
+                              alt={course.title}
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
+                              }
+                              className="relative z-10 w-full h-full object-contain group-hover:scale-[1.03] transition-transform duration-300"
+                            />
+                          </>
                         ) : (
                           <div
                             className={`w-full h-full bg-gradient-to-br ${

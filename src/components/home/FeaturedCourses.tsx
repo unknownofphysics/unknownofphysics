@@ -176,7 +176,7 @@ export default function FeaturedCourses() {
                         src={siteSettings.freeFolderLogoUrl}
                         alt="FREE COURSE Logo"
                         referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-contain p-1"
                       />
                     ) : activeFilter === 'FREE' ? (
                       <FolderOpen className="w-6 h-6" />
@@ -226,7 +226,7 @@ export default function FeaturedCourses() {
                         src={siteSettings.paidFolderLogoUrl}
                         alt="PAID COURSE Logo"
                         referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-contain p-1"
                       />
                     ) : activeFilter === 'PAID' ? (
                       <FolderOpen className="w-6 h-6" />
@@ -308,17 +308,26 @@ export default function FeaturedCourses() {
                       onClick={() => navigate(`/course/${course.id}`)}
                       className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col cursor-pointer hover:border-rose-500/70 dark:hover:border-rose-500/60 hover:shadow-lg hover:shadow-slate-200/50 dark:hover:shadow-black/30 transition-all group"
                     >
-                      <div className="aspect-[16/10] w-full bg-slate-900 overflow-hidden border-b border-slate-100 dark:border-slate-800 relative">
+                      <div className="aspect-[16/10] w-full bg-slate-950 overflow-hidden border-b border-slate-100 dark:border-slate-800 relative flex items-center justify-center">
                         {showImage ? (
-                          <img
-                            src={course.imageUrl}
-                            alt={course.title}
-                            referrerPolicy="no-referrer"
-                            onError={() =>
-                              setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
-                            }
-                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                          />
+                          <>
+                            <img
+                              src={course.imageUrl}
+                              alt=""
+                              aria-hidden="true"
+                              referrerPolicy="no-referrer"
+                              className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-40 pointer-events-none"
+                            />
+                            <img
+                              src={course.imageUrl}
+                              alt={course.title}
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
+                              }
+                              className="relative z-10 w-full h-full object-contain group-hover:scale-[1.03] transition-transform duration-300"
+                            />
+                          </>
                         ) : (
                           <div
                             className={`w-full h-full bg-gradient-to-br ${
