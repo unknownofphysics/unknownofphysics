@@ -86,7 +86,11 @@ export function getCloudStorageConfig(): {
   providerLabel: string;
 } {
   const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
-  const supabaseServiceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const supabaseServiceRoleKey = (
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SECRET_KEY ||
+    ''
+  ).trim();
   const supabaseConfigured = Boolean(supabaseUrl && supabaseServiceRoleKey);
 
   const blobToken = (process.env.BLOB_READ_WRITE_TOKEN || '').trim();
@@ -167,9 +171,14 @@ export function getCloudSyncStatus(): {
       supabaseProjectRef = null;
     }
   }
+  const misnamedViteSecret = Boolean(
+    (process.env.VITE_SUPABASE_ROLE_KEY || process.env.VITE_SUPABASE_SERVICE_ROLE_KEY || '').trim()
+  );
   const missingServiceKeyNotice =
     !cfg.supabaseConfigured && Boolean(cfg.supabaseUrl)
-      ? 'Supabase Project URL যুক্ত আছে, কিন্তু ব্যাকএন্ড সিঙ্ক চালু করতে Supabase Dashboard -> Project Settings -> API থেকে service_role secret key নিয়ে SUPABASE_SERVICE_ROLE_KEY-তে দিন।'
+      ? misnamedViteSecret
+        ? 'ভুল এনভায়রনমেন্ট নাম! আপনি VITE_SUPABASE_ROLE_KEY দিয়েছেন (VITE_ দিলে Secret Key ব্রাউজারে ফাঁস হয়)। নিরাপত্তার জন্য এটি Render থেকে ডিলিট করে Supabase থেকে Key Rotate করুন এবং সঠিক নাম SUPABASE_SERVICE_ROLE_KEY দিয়ে সেভ করুন।'
+        : 'Supabase Project URL যুক্ত আছে, কিন্তু ব্যাকএন্ড সিঙ্ক চালু করতে Supabase Dashboard -> Project Settings -> API থেকে service_role / secret key নিয়ে SUPABASE_SERVICE_ROLE_KEY-তে দিন।'
       : null;
 
   return {
