@@ -12,6 +12,7 @@ import {
 import { broadcastNotification } from '../notifications/store.ts';
 import { listAllEnrollments } from '../payments/store.ts';
 import {
+  flushCloudSyncNow,
   getDataDir,
   notifyDataFileChanged,
   notifyDataFileDeleted,
@@ -861,6 +862,7 @@ export function createCoursesRouter() {
 
   // Site Catalog (Courses, Mentors, Settings) synced on server
   router.get('/catalog', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
     const state = loadSiteCatalog();
     return res.json(state);
   });
@@ -892,7 +894,7 @@ export function createCoursesRouter() {
     return res.json({ counts });
   });
 
-  router.post('/catalog', (req: Request, res: Response) => {
+  router.post('/catalog', async (req: Request, res: Response) => {
     const current = loadSiteCatalog();
     const { courses, mentors, settings } = req.body || {};
 
@@ -903,7 +905,32 @@ export function createCoursesRouter() {
     };
 
     saveSiteCatalog(next);
+    await flushCloudSyncNow();
+    res.setHeader('Cache-Control', 'no-store');
     return res.json({ saved: true, ...next });
+  });
+
+  router.delete('/catalog/:courseId', requireFullAdminAuth, async (req: Request, res: Response) => {
+    const courseId = String(req.params.courseId || '').trim();
+    if (!courseId) {
+      return res.status(400).json({ error: 'courseId is required' });
+    }
+    const current = loadSiteCatalog();
+    const baseCourses = Array.isArray(current.courses)
+      ? current.courses
+      : Array.isArray(req.body?.remainingCourses)
+      ? req.body.remainingCourses
+      : [];
+
+    const next: SiteCatalogState = {
+      ...current,
+      courses: baseCourses.filter((c: any) => String(c?.id || '') !== courseId),
+    };
+
+    saveSiteCatalog(next);
+    await flushCloudSyncNow();
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ deleted: true, courses: next.courses });
   });
 
   // Unlimited Home Gallery Photo Upload, Serving, and Deletion (Admin Upload/Delete + Public Cached View)

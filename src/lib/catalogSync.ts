@@ -44,30 +44,34 @@ export async function pushServerCatalog(payload: {
   courses?: any[];
   mentors?: any[];
   settings?: Record<string, any>;
-}) {
+}): Promise<boolean> {
   try {
-    await fetch('/api/courses/catalog', {
+    const res = await fetch('/api/courses/catalog', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
+    return res.ok;
   } catch {
-    // Best effort server sync
+    return false;
   }
 }
 
 export async function loadCoursesSynced() {
-  const local = safeJsonParse<any[]>(localStorage.getItem('restored_courses'), []);
+  const rawLocal = localStorage.getItem('restored_courses');
+  const hasLocal = rawLocal !== null;
+  const local = safeJsonParse<any[]>(rawLocal, []);
   const server = await fetchServerCatalog();
 
-  if (server?.courses && Array.isArray(server.courses) && server.courses.length > 0) {
+  if (server && Array.isArray(server.courses)) {
     safeSetLocal('restored_courses', server.courses);
     return server.courses;
   }
 
-  if (local.length > 0) {
-    // Seed server catalog from localStorage if server hasn't received it yet
-    pushServerCatalog({ courses: local });
+  if (hasLocal) {
+    if (server && local.length > 0) {
+      pushServerCatalog({ courses: local });
+    }
     return local;
   }
 
@@ -75,16 +79,20 @@ export async function loadCoursesSynced() {
 }
 
 export async function loadMentorsSynced() {
-  const local = safeJsonParse<any[]>(localStorage.getItem('restored_mentors'), []);
+  const rawLocal = localStorage.getItem('restored_mentors');
+  const hasLocal = rawLocal !== null;
+  const local = safeJsonParse<any[]>(rawLocal, []);
   const server = await fetchServerCatalog();
 
-  if (server?.mentors && Array.isArray(server.mentors) && server.mentors.length > 0) {
+  if (server && Array.isArray(server.mentors)) {
     safeSetLocal('restored_mentors', server.mentors);
     return server.mentors;
   }
 
-  if (local.length > 0) {
-    pushServerCatalog({ mentors: local });
+  if (hasLocal) {
+    if (server && local.length > 0) {
+      pushServerCatalog({ mentors: local });
+    }
     return local;
   }
 

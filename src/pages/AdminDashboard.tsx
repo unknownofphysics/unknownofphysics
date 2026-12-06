@@ -922,7 +922,7 @@ export default function AdminDashboard() {
     }
   };
 
-  const handleSaveCourse = (e: React.FormEvent) => {
+  const handleSaveCourse = async (e: React.FormEvent) => {
     e.preventDefault();
     const numericPrice = parseCoursePriceValue(editingItem.price);
     const resolvedFolderType: 'FREE' | 'PAID' =
@@ -963,7 +963,7 @@ export default function AdminDashboard() {
     }
     setCourses(updated);
     saveData('restored_courses', updated);
-    pushServerCatalog({ courses: updated });
+    await pushServerCatalog({ courses: updated });
     window.dispatchEvent(new Event('uop-courses-updated'));
     setEditingItem(null);
     showToast('কোর্স ও গ্রুপ লিংক সফলভাবে সংরক্ষিত হয়েছে।');
@@ -1493,11 +1493,11 @@ export default function AdminDashboard() {
     showToast('Mentor saved successfully.');
   };
 
-  const handleDeleteMentor = (id: string) => {
+  const handleDeleteMentor = async (id: string) => {
     const updated = mentors.filter(m => m.id !== id);
     setMentors(updated);
     saveData('restored_mentors', updated);
-    pushServerCatalog({ mentors: updated });
+    await pushServerCatalog({ mentors: updated });
     setConfirmDeleteMentorId(null);
     showToast('Mentor removed successfully.');
   };
@@ -2604,12 +2604,35 @@ export default function AdminDashboard() {
                         {confirmDeleteCourseId === course.id ? (
                           <div className="flex items-center gap-1.5">
                             <button
-                              onClick={() => {
+                              onClick={async () => {
                                 const nextCourses = courses.filter(c => c.id !== course.id);
                                 setCourses(nextCourses);
                                 saveData('restored_courses', nextCourses);
-                                pushServerCatalog({ courses: nextCourses });
                                 setConfirmDeleteCourseId(null);
+                                try {
+                                  const res = await fetch(
+                                    `/api/courses/catalog/${encodeURIComponent(course.id)}`,
+                                    {
+                                      method: 'DELETE',
+                                      headers: getAdminHeaders(true),
+                                      credentials: 'same-origin',
+                                      body: JSON.stringify({ remainingCourses: nextCourses }),
+                                    }
+                                  );
+                                  if (res.ok) {
+                                    const data = await res.json().catch(() => null);
+                                    if (Array.isArray(data?.courses)) {
+                                      setCourses(data.courses);
+                                      saveData('restored_courses', data.courses);
+                                    }
+                                  } else {
+                                    await pushServerCatalog({ courses: nextCourses });
+                                  }
+                                } catch {
+                                  await pushServerCatalog({ courses: nextCourses });
+                                }
+                                window.dispatchEvent(new Event('uop-courses-updated'));
+                                showToast('কোর্সটি স্থায়ীভাবে ডিলিট হয়েছে।');
                               }}
                               className="px-4 py-3 bg-red-600 text-white rounded-xl font-bold text-xs hover:bg-red-700"
                             >
