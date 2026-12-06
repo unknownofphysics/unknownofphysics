@@ -235,6 +235,8 @@ export default function AdminDashboard() {
     senderEmail: '',
     senderName: 'Unknown Of Physics',
     senderPhone: '',
+    emailProvider: 'SMTP' as 'SMTP' | 'APPS_SCRIPT' | 'BREVO_API' | 'RESEND_API',
+    emailWebhookUrl: '',
     smtpHost: '',
     smtpPort: '587',
     smtpUser: '',
@@ -578,6 +580,8 @@ export default function AdminDashboard() {
             senderEmail: senderData.sender.senderEmail || '',
             senderName: senderData.sender.senderName || 'Unknown Of Physics',
             senderPhone: senderData.sender.senderPhone || '',
+            emailProvider: senderData.sender.emailProvider || 'SMTP',
+            emailWebhookUrl: senderData.sender.emailWebhookUrl || '',
             smtpHost: senderData.sender.smtpHost || '',
             smtpPort: String(senderData.sender.smtpPort || 587),
             smtpUser: senderData.sender.smtpUser || '',
@@ -1932,6 +1936,8 @@ export default function AdminDashboard() {
           senderEmail: otpSenderForm.senderEmail.trim(),
           senderName: otpSenderForm.senderName.trim(),
           senderPhone: otpSenderForm.senderPhone.trim(),
+          emailProvider: otpSenderForm.emailProvider,
+          emailWebhookUrl: otpSenderForm.emailWebhookUrl.trim(),
           smtpHost: otpSenderForm.smtpHost.trim(),
           smtpPort: Number(otpSenderForm.smtpPort) || 587,
           smtpUser: otpSenderForm.smtpUser.trim(),
@@ -1954,6 +1960,8 @@ export default function AdminDashboard() {
           senderEmail: data.sender.senderEmail || '',
           senderName: data.sender.senderName || 'Unknown Of Physics',
           senderPhone: data.sender.senderPhone || '',
+          emailProvider: data.sender.emailProvider || 'SMTP',
+          emailWebhookUrl: data.sender.emailWebhookUrl || '',
           smtpHost: data.sender.smtpHost || '',
           smtpPort: String(data.sender.smtpPort || 587),
           smtpUser: data.sender.smtpUser || '',
@@ -5631,57 +5639,149 @@ export default function AdminDashboard() {
                         </div>
 
                         <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-2">
-                              <Mail className="w-4 h-4 text-blue-600" /> Email SMTP Gateway (Optional if set in .env)
+                              <Mail className="w-4 h-4 text-blue-600" /> Email OTP Delivery Gateway (HTTPS / SMTP)
                             </p>
                             <span className="text-[10px] font-bold text-slate-400">
                               Source: {otpSenderForm.smtpSource === 'ADMIN_PANEL' ? 'Admin Panel' : otpSenderForm.smtpSource === 'ENV' ? 'Server .env' : 'Not Configured'}
                             </span>
                           </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                            <input
-                              type="text"
-                              placeholder="SMTP Host (e.g. smtp.gmail.com)"
-                              value={otpSenderForm.smtpHost}
+
+                          <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
+                            <select
+                              value={otpSenderForm.emailProvider}
                               onChange={(e) =>
-                                setOtpSenderForm((prev) => ({ ...prev, smtpHost: e.target.value }))
+                                setOtpSenderForm((prev) => ({
+                                  ...prev,
+                                  emailProvider: e.target.value as 'SMTP' | 'APPS_SCRIPT' | 'BREVO_API' | 'RESEND_API',
+                                }))
                               }
                               className="px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-blue-600"
-                            />
-                            <input
-                              type="number"
-                              placeholder="Port (587)"
-                              value={otpSenderForm.smtpPort}
-                              onChange={(e) =>
-                                setOtpSenderForm((prev) => ({ ...prev, smtpPort: e.target.value }))
-                              }
-                              className="px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-blue-600"
-                            />
-                            <input
-                              type="text"
-                              placeholder="SMTP Username / Email"
-                              value={otpSenderForm.smtpUser}
-                              onChange={(e) =>
-                                setOtpSenderForm((prev) => ({ ...prev, smtpUser: e.target.value }))
-                              }
-                              className="px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-blue-600"
-                            />
-                            <input
-                              type="password"
-                              autoComplete="new-password"
-                              placeholder={
-                                otpSenderForm.hasSmtpPass
-                                  ? '•••••••• (Saved — enter only to change)'
-                                  : 'SMTP App Password'
-                              }
-                              value={otpSenderForm.smtpPass}
-                              onChange={(e) =>
-                                setOtpSenderForm((prev) => ({ ...prev, smtpPass: e.target.value }))
-                              }
-                              className="px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-blue-600"
-                            />
+                            >
+                              <option value="APPS_SCRIPT">Google Apps Script (Free Gmail HTTPS)</option>
+                              <option value="BREVO_API">Brevo HTTPS API (Free 300/Day)</option>
+                              <option value="RESEND_API">Resend HTTPS API (Port 443)</option>
+                              <option value="SMTP">Standard SMTP (587/465)</option>
+                            </select>
+
+                            {otpSenderForm.emailProvider === 'APPS_SCRIPT' && (
+                              <>
+                                <input
+                                  type="url"
+                                  placeholder="https://script.google.com/macros/s/.../exec"
+                                  value={otpSenderForm.emailWebhookUrl}
+                                  onChange={(e) =>
+                                    setOtpSenderForm((prev) => ({ ...prev, emailWebhookUrl: e.target.value }))
+                                  }
+                                  className="lg:col-span-2 px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                                />
+                                <input
+                                  type="password"
+                                  autoComplete="new-password"
+                                  placeholder={otpSenderForm.hasSmtpPass ? '•••••••• (Saved)' : 'Optional Secret Token'}
+                                  value={otpSenderForm.smtpPass}
+                                  onChange={(e) =>
+                                    setOtpSenderForm((prev) => ({ ...prev, smtpPass: e.target.value }))
+                                  }
+                                  className="px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                                />
+                              </>
+                            )}
+
+                            {(otpSenderForm.emailProvider === 'BREVO_API' || otpSenderForm.emailProvider === 'RESEND_API') && (
+                              <input
+                                type="password"
+                                autoComplete="new-password"
+                                placeholder={
+                                  otpSenderForm.hasSmtpPass
+                                    ? '•••••••• (Saved — enter only to change)'
+                                    : otpSenderForm.emailProvider === 'BREVO_API'
+                                    ? 'Brevo API Key (xkeysib-...)'
+                                    : 'Resend API Key (re_...)'
+                                }
+                                value={otpSenderForm.smtpPass}
+                                onChange={(e) =>
+                                  setOtpSenderForm((prev) => ({ ...prev, smtpPass: e.target.value }))
+                                }
+                                className="lg:col-span-3 px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                              />
+                            )}
+
+                            {otpSenderForm.emailProvider === 'SMTP' && (
+                              <>
+                                <input
+                                  type="text"
+                                  placeholder="SMTP Host (e.g. smtp.gmail.com)"
+                                  value={otpSenderForm.smtpHost}
+                                  onChange={(e) =>
+                                    setOtpSenderForm((prev) => ({ ...prev, smtpHost: e.target.value }))
+                                  }
+                                  className="px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                                />
+                                <input
+                                  type="number"
+                                  placeholder="Port (587)"
+                                  value={otpSenderForm.smtpPort}
+                                  onChange={(e) =>
+                                    setOtpSenderForm((prev) => ({ ...prev, smtpPort: e.target.value }))
+                                  }
+                                  className="px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                                />
+                                <input
+                                  type="text"
+                                  placeholder="SMTP Username / Email"
+                                  value={otpSenderForm.smtpUser}
+                                  onChange={(e) =>
+                                    setOtpSenderForm((prev) => ({ ...prev, smtpUser: e.target.value }))
+                                  }
+                                  className="px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                                />
+                                <input
+                                  type="password"
+                                  autoComplete="new-password"
+                                  placeholder={
+                                    otpSenderForm.hasSmtpPass
+                                      ? '•••••••• (Saved — enter only to change)'
+                                      : 'SMTP App Password'
+                                  }
+                                  value={otpSenderForm.smtpPass}
+                                  onChange={(e) =>
+                                    setOtpSenderForm((prev) => ({ ...prev, smtpPass: e.target.value }))
+                                  }
+                                  className="lg:col-span-4 px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                                />
+                              </>
+                            )}
                           </div>
+
+                          {otpSenderForm.emailProvider === 'APPS_SCRIPT' && (
+                            <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 space-y-2 text-[11px] text-slate-700 dark:text-slate-200">
+                              <p className="font-extrabold text-blue-700 dark:text-blue-300">
+                                Render Free-তে SMTP timeout এড়াতে ১ মিনিটে আপনার নিজের Gmail দিয়ে ফ্রি HTTPS Email সেটআপ:
+                              </p>
+                              <p>
+                                ১) <span className="font-mono font-bold">script.google.com</span> খুলে <strong>New project</strong> দিন এবং নিচের কোড পেস্ট করুন → ২) <strong>Deploy → New deployment → Web app</strong> (Who has access: <strong>Anyone</strong>) → ৩) পাওয়া URL-টি উপরের ঘরে বসিয়ে Save করুন।
+                              </p>
+                              <pre className="p-2.5 rounded-lg bg-slate-950 text-emerald-300 font-mono text-[10px] overflow-x-auto select-all">{`function doPost(e) {
+  var d = JSON.parse(e.postData.contents);
+  GmailApp.sendEmail(d.to, d.subject, d.text, { htmlBody: d.html, name: d.fromName || 'Unknown Of Physics' });
+  return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
+}`}</pre>
+                            </div>
+                          )}
+
+                          {otpSenderForm.emailProvider === 'BREVO_API' && (
+                            <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                              Brevo HTTPS API Port 443 ব্যবহার করে, তাই Render Free Tier-এ কোনো timeout হয় না। brevo.com থেকে ফ্রি API Key (`xkeysib-...`) নিয়ে উপরে বসান ও উপরের Fixed Sender Email-টি Brevo Senders-এ ভেরিফাই করুন।
+                            </p>
+                          )}
+
+                          {otpSenderForm.emailProvider === 'SMTP' && (
+                            <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                              সতর্কতা: Render Free Tier-এ SMTP Port 587/465 ব্লক থাকে (তাই SMTP timeout দেখায়)। Render Free-তে লাইভ করলে উপরে &ldquo;Google Apps Script (Free Gmail HTTPS)&rdquo; অথবা &ldquo;Brevo HTTPS API&rdquo; ব্যবহার করুন।
+                            </p>
+                          )}
                         </div>
 
                         <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-4">

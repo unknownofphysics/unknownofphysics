@@ -33,6 +33,7 @@ import {
   verifyAdminSessionToken,
 } from './authStore.ts';
 import {
+  type EmailProviderType,
   type SmsProviderType,
   dispatchOtpEmail,
   dispatchOtpSms,
@@ -783,6 +784,21 @@ export function createAdminAuthRouter() {
         return res.status(400).json({ error: 'সঠিক Fixed Sender Phone Number লিখুন।' });
       }
 
+      const emailProviderRaw = String(body.emailProvider ?? prev.emailProvider ?? 'SMTP').toUpperCase();
+      const emailProvider: EmailProviderType =
+        emailProviderRaw === 'APPS_SCRIPT' ||
+        emailProviderRaw === 'BREVO_API' ||
+        emailProviderRaw === 'RESEND_API'
+          ? emailProviderRaw
+          : 'SMTP';
+
+      const emailWebhookCheck = await validatePublicWebhookUrl(
+        String(body.emailWebhookUrl ?? prev.emailWebhookUrl ?? '')
+      );
+      if (!emailWebhookCheck.ok) {
+        return res.status(400).json({ error: emailWebhookCheck.error || 'অবৈধ Email Webhook / Apps Script URL।' });
+      }
+
       const smsProviderRaw = String(body.smsProvider ?? prev.smsProvider).toUpperCase();
       const smsProvider: SmsProviderType =
         smsProviderRaw === 'BULKSMSBD' ||
@@ -815,6 +831,8 @@ export function createAdminAuthRouter() {
         senderEmail,
         senderName,
         senderPhone: senderPhone || prev.senderPhone,
+        emailProvider,
+        emailWebhookUrl: emailWebhookCheck.url,
         smtpHost: String(body.smtpHost ?? prev.smtpHost).trim(),
         smtpPort: Number(body.smtpPort) > 0 ? Number(body.smtpPort) : prev.smtpPort || 587,
         smtpUser: String(body.smtpUser ?? prev.smtpUser).trim(),

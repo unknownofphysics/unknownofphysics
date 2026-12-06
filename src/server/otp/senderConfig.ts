@@ -6,11 +6,14 @@ import nodemailer from 'nodemailer';
 import { getDataDir, notifyDataFileChanged, registerDataCacheReset } from '../storage/dataDir.ts';
 
 export type SmsProviderType = 'WEBHOOK' | 'BULKSMSBD' | 'GREENWEB' | 'TWILIO' | 'TEXTBEE';
+export type EmailProviderType = 'SMTP' | 'APPS_SCRIPT' | 'BREVO_API' | 'RESEND_API';
 
 export interface OtpSenderConfig {
   senderEmail: string;
   senderName: string;
   senderPhone: string;
+  emailProvider: EmailProviderType;
+  emailWebhookUrl: string;
   smtpHost: string;
   smtpPort: number;
   smtpUser: string;
@@ -27,6 +30,8 @@ export interface PublicOtpSenderSummary {
   senderEmail: string;
   senderName: string;
   senderPhone: string;
+  emailProvider: EmailProviderType;
+  emailWebhookUrl: string;
   smtpHost: string;
   smtpPort: number;
   smtpUser: string;
@@ -80,6 +85,8 @@ export function loadOtpSenderConfig(): OtpSenderConfig {
     senderEmail: defaultSenderEmail(),
     senderName: 'Unknown Of Physics',
     senderPhone: defaultSenderPhone(),
+    emailProvider: 'SMTP',
+    emailWebhookUrl: '',
     smtpHost: '',
     smtpPort: 587,
     smtpUser: '',
@@ -104,11 +111,19 @@ export function loadOtpSenderConfig(): OtpSenderConfig {
         parsed.smsProvider === 'TEXTBEE'
           ? parsed.smsProvider
           : 'WEBHOOK';
+      const validEmailProvider: EmailProviderType =
+        parsed.emailProvider === 'APPS_SCRIPT' ||
+        parsed.emailProvider === 'BREVO_API' ||
+        parsed.emailProvider === 'RESEND_API'
+          ? parsed.emailProvider
+          : 'SMTP';
 
       cachedConfig = {
         senderEmail: String(parsed.senderEmail || fallback.senderEmail).trim().toLowerCase(),
         senderName: String(parsed.senderName || fallback.senderName).trim() || 'Unknown Of Physics',
         senderPhone: String(parsed.senderPhone || fallback.senderPhone).trim(),
+        emailProvider: validEmailProvider,
+        emailWebhookUrl: String(parsed.emailWebhookUrl || '').trim(),
         smtpHost: String(parsed.smtpHost || '').trim(),
         smtpPort: Number(parsed.smtpPort) > 0 ? Number(parsed.smtpPort) : 587,
         smtpUser: String(parsed.smtpUser || '').trim(),
@@ -144,6 +159,8 @@ export function saveOtpSenderConfig(next: OtpSenderConfig): void {
 }
 
 function getEffectiveSmtpCredentials(): {
+  provider: EmailProviderType;
+  webhookUrl: string;
   host: string;
   port: number;
   user: string;
@@ -157,15 +174,24 @@ function getEffectiveSmtpCredentials(): {
   const envUser = process.env.SMTP_USER?.trim() || '';
   const envPass = process.env.SMTP_PASS?.trim() || '';
   const envPort = Number(process.env.SMTP_PORT) || 587;
+  const envEmailWebhook = process.env.EMAIL_WEBHOOK_URL?.trim() || '';
+  const envBrevoKey = process.env.BREVO_API_KEY?.trim() || '';
+  const envResendKey = process.env.RESEND_API_KEY?.trim() || '';
 
-  const adminReady = Boolean(cfg.smtpHost && cfg.smtpUser && cfg.smtpPass);
-  const envReady = Boolean(envHost && envUser && envPass);
+  const adminProvider: EmailProviderType = cfg.emailProvider || 'SMTP';
+  const adminReady =
+    (adminProvider === 'APPS_SCRIPT' && Boolean(cfg.emailWebhookUrl)) ||
+    ((adminProvider === 'BREVO_API' || adminProvider === 'RESEND_API') &&
+      Boolean(cfg.smtpPass && (cfg.senderEmail || cfg.smtpUser))) ||
+    (adminProvider === 'SMTP' && Boolean(cfg.smtpHost && cfg.smtpUser && cfg.smtpPass));
 
   if (adminReady) {
     return {
+      provider: adminProvider,
+      webhookUrl: cfg.emailWebhookUrl,
       host: cfg.smtpHost,
       port: cfg.smtpPort || 587,
-      user: cfg.smtpUser,
+      user: cfg.smtpUser || cfg.senderEmail,
       pass: cfg.smtpPass,
       fromEmail: cfg.senderEmail || cfg.smtpUser,
       fromName: cfg.senderName || 'Unknown Of Physics',
@@ -173,8 +199,52 @@ function getEffectiveSmtpCredentials(): {
     };
   }
 
-  if (envReady) {
+  if (envEmailWebhook) {
     return {
+      provider: 'APPS_SCRIPT',
+      webhookUrl: envEmailWebhook,
+      host: '',
+      port: 443,
+      user: cfg.senderEmail || envUser,
+      pass: envPass,
+      fromEmail: cfg.senderEmail || process.env.OTP_SENDER_EMAIL?.trim() || envUser,
+      fromName: cfg.senderName || 'Unknown Of Physics',
+      source: 'ENV',
+    };
+  }
+
+  if (envBrevoKey && (cfg.senderEmail || defaultSenderEmail())) {
+    return {
+      provider: 'BREVO_API',
+      webhookUrl: '',
+      host: 'api.brevo.com',
+      port: 443,
+      user: cfg.senderEmail || defaultSenderEmail(),
+      pass: envBrevoKey,
+      fromEmail: cfg.senderEmail || defaultSenderEmail(),
+      fromName: cfg.senderName || 'Unknown Of Physics',
+      source: 'ENV',
+    };
+  }
+
+  if (envResendKey && (cfg.senderEmail || defaultSenderEmail())) {
+    return {
+      provider: 'RESEND_API',
+      webhookUrl: '',
+      host: 'api.resend.com',
+      port: 443,
+      user: cfg.senderEmail || defaultSenderEmail(),
+      pass: envResendKey,
+      fromEmail: cfg.senderEmail || defaultSenderEmail(),
+      fromName: cfg.senderName || 'Unknown Of Physics',
+      source: 'ENV',
+    };
+  }
+
+  if (envHost && envUser && envPass) {
+    return {
+      provider: 'SMTP',
+      webhookUrl: '',
       host: envHost,
       port: envPort,
       user: envUser,
@@ -186,6 +256,8 @@ function getEffectiveSmtpCredentials(): {
   }
 
   return {
+    provider: adminProvider,
+    webhookUrl: cfg.emailWebhookUrl,
     host: cfg.smtpHost || envHost,
     port: cfg.smtpPort || envPort,
     user: cfg.smtpUser || envUser,
@@ -271,10 +343,17 @@ export function getPublicOtpSenderSummary(): PublicOtpSenderSummary {
     senderEmail: effSmtp.fromEmail || cfg.senderEmail,
     senderName: cfg.senderName,
     senderPhone: effSms.senderPhone || cfg.senderPhone,
+    emailProvider: effSmtp.provider || cfg.emailProvider || 'SMTP',
+    emailWebhookUrl: cfg.emailWebhookUrl || process.env.EMAIL_WEBHOOK_URL?.trim() || '',
     smtpHost: cfg.smtpHost || process.env.SMTP_HOST?.trim() || '',
     smtpPort: cfg.smtpPort || Number(process.env.SMTP_PORT) || 587,
     smtpUser: cfg.smtpUser || process.env.SMTP_USER?.trim() || '',
-    hasSmtpPass: Boolean(cfg.smtpPass || process.env.SMTP_PASS?.trim()),
+    hasSmtpPass: Boolean(
+      cfg.smtpPass ||
+        process.env.SMTP_PASS?.trim() ||
+        process.env.BREVO_API_KEY?.trim() ||
+        process.env.RESEND_API_KEY?.trim()
+    ),
     smtpConfigured: effSmtp.source !== 'NONE',
     smtpSource: effSmtp.source,
     smsProvider: cfg.smsProvider,
@@ -356,7 +435,7 @@ export async function validatePublicWebhookUrl(
 
 function getMailer(): ReturnType<typeof nodemailer.createTransport> | null {
   const smtp = getEffectiveSmtpCredentials();
-  if (smtp.source === 'NONE') return null;
+  if (smtp.source === 'NONE' || smtp.provider !== 'SMTP') return null;
   const sig = `${smtp.host}:${smtp.port}:${smtp.user}:${smtp.pass.length}`;
   if (!cachedMailer || cachedMailerSig !== sig) {
     cachedMailer = nodemailer.createTransport({
@@ -366,6 +445,7 @@ function getMailer(): ReturnType<typeof nodemailer.createTransport> | null {
       host: smtp.host,
       port: smtp.port,
       secure: smtp.port === 465,
+      family: 4,
       connectionTimeout: 7000,
       greetingTimeout: 7000,
       socketTimeout: 9000,
@@ -373,7 +453,7 @@ function getMailer(): ReturnType<typeof nodemailer.createTransport> | null {
         user: smtp.user,
         pass: smtp.pass,
       },
-    });
+    } as any);
     cachedMailerSig = sig;
   }
   return cachedMailer;
@@ -395,42 +475,159 @@ export async function dispatchOtpEmail(params: {
   const smtp = getEffectiveSmtpCredentials();
   const fromTarget = smtp.fromEmail;
   const fromHeader = process.env.SMTP_FROM?.trim() || `"${smtp.fromName}" <${smtp.fromEmail}>`;
-  const transporter = getMailer();
+  const plainText = `${params.introText}\n\nYour 6-digit OTP code is: ${params.otpCode}\n\nValid for 5 minutes.`;
+  const htmlBody = `
+    <div style="font-family: 'Plus Jakarta Sans', Arial, sans-serif; background:#090d16; color:#f8fafc; padding:28px; border-radius:16px; max-width:500px; margin:0 auto;">
+      <p style="font-size:11px; letter-spacing:0.15em; text-transform:uppercase; color:#60a5fa; margin:0 0 8px;">${params.portalLabel}</p>
+      <h2 style="margin:0 0 12px; font-size:20px; color:#ffffff;">OTP Verification Code</h2>
+      <p style="color:#94a3b8; font-size:13px; line-height:1.5;">${params.introText}</p>
+      <div style="margin:20px 0; padding:16px 20px; background:#0f172a; border:1px solid rgba(255,255,255,0.12); border-radius:12px; text-align:center; font-family:monospace; font-size:30px; font-weight:700; letter-spacing:8px; color:#ffffff;">
+        ${params.otpCode}
+      </div>
+      <p style="color:#64748b; font-size:12px;">এই কোডের মেয়াদ ৫ মিনিট। অনুগ্রহ করে কোডটি কারো সাথে শেয়ার করবেন না।</p>
+    </div>
+  `;
   let errorDetail: string | undefined;
 
-  if (!transporter) {
-    errorDetail = 'SMTP Host, User এবং Gmail App Password সেট করা নেই (Source: Not Configured)।';
-  } else {
+  if (smtp.source === 'NONE') {
+    errorDetail = 'Email Gateway কনফিগার করা নেই (Source: Not Configured)।';
+  } else if (smtp.provider === 'APPS_SCRIPT') {
     try {
-      await Promise.race([
-        transporter.sendMail({
-          from: fromHeader,
-          replyTo: smtp.fromEmail,
+      const urlCheck = await validatePublicWebhookUrl(smtp.webhookUrl);
+      if (!urlCheck.ok) {
+        throw new Error(urlCheck.error || 'সঠিক Google Apps Script Web App URL দিন।');
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10000);
+      const res = await fetch(urlCheck.url, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
           to: params.to,
+          from: fromTarget,
+          fromName: smtp.fromName,
           subject: params.subject,
-          text: `${params.introText}\n\nYour 6-digit OTP code is: ${params.otpCode}\n\nValid for 5 minutes.`,
-          html: `
-            <div style="font-family: 'Plus Jakarta Sans', Arial, sans-serif; background:#090d16; color:#f8fafc; padding:28px; border-radius:16px; max-width:500px; margin:0 auto;">
-              <p style="font-size:11px; letter-spacing:0.15em; text-transform:uppercase; color:#60a5fa; margin:0 0 8px;">${params.portalLabel}</p>
-              <h2 style="margin:0 0 12px; font-size:20px; color:#ffffff;">OTP Verification Code</h2>
-              <p style="color:#94a3b8; font-size:13px; line-height:1.5;">${params.introText}</p>
-              <div style="margin:20px 0; padding:16px 20px; background:#0f172a; border:1px solid rgba(255,255,255,0.12); border-radius:12px; text-align:center; font-family:monospace; font-size:30px; font-weight:700; letter-spacing:8px; color:#ffffff;">
-                ${params.otpCode}
-              </div>
-              <p style="color:#64748b; font-size:12px;">এই কোডের মেয়াদ ৫ মিনিট। অনুগ্রহ করে কোডটি কারো সাথে শেয়ার করবেন না।</p>
-            </div>
-          `,
+          otp: params.otpCode,
+          text: plainText,
+          html: htmlBody,
+          ...(smtp.pass ? { secret: smtp.pass } : {}),
         }),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('SMTP timeout')), 7000)),
-      ]);
-      return { deliveredVia: 'SMTP', fromTarget };
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      const rawBody = await res.text().catch(() => '');
+      if (res.ok) {
+        try {
+          const parsed = JSON.parse(rawBody);
+          if (parsed && parsed.ok === false) {
+            throw new Error(parsed.error || 'Apps Script returned error');
+          }
+        } catch {
+          // Non-JSON 200 OK (or Google redirect HTML) still means POST ran successfully unless status >= 400
+        }
+        return { deliveredVia: 'SMTP', fromTarget };
+      }
+      throw new Error(`Apps Script HTTP ${res.status}: ${rawBody.slice(0, 140)}`);
     } catch (err: any) {
-      errorDetail = err?.message || 'SMTP connection failed';
-      console.warn('[OTP SMTP Warning]', errorDetail);
+      errorDetail = err?.message || 'Google Apps Script Webhook failed';
+      console.warn('[OTP Apps Script Warning]', errorDetail);
       if (params.throwOnProdSmtpFailure && process.env.NODE_ENV === 'production') {
-        throw new Error(
-          'ইমেইল OTP পাঠানো যায়নি (SMTP সংযোগ ব্যর্থ)। অনুগ্রহ করে SMTP_HOST, SMTP_USER এবং SMTP_PASS যাচাই করুন।'
-        );
+        throw new Error(`ইমেইল OTP পাঠানো যায়নি: ${errorDetail}`);
+      }
+    }
+  } else if (smtp.provider === 'BREVO_API') {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8500);
+      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'api-key': smtp.pass,
+        },
+        body: JSON.stringify({
+          sender: { name: smtp.fromName, email: fromTarget },
+          to: [{ email: params.to }],
+          subject: params.subject,
+          textContent: plainText,
+          htmlContent: htmlBody,
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        return { deliveredVia: 'SMTP', fromTarget };
+      }
+      const errBody = await res.text().catch(() => '');
+      throw new Error(`Brevo API HTTP ${res.status}: ${errBody.slice(0, 140)}`);
+    } catch (err: any) {
+      errorDetail = err?.message || 'Brevo HTTPS API request failed';
+      console.warn('[OTP Brevo API Warning]', errorDetail);
+      if (params.throwOnProdSmtpFailure && process.env.NODE_ENV === 'production') {
+        throw new Error(`ইমেইল OTP পাঠানো যায়নি: ${errorDetail}`);
+      }
+    }
+  } else if (smtp.provider === 'RESEND_API') {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8500);
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${smtp.pass}`,
+        },
+        body: JSON.stringify({
+          from: `${smtp.fromName} <${fromTarget}>`,
+          to: [params.to],
+          subject: params.subject,
+          text: plainText,
+          html: htmlBody,
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        return { deliveredVia: 'SMTP', fromTarget };
+      }
+      const errBody = await res.text().catch(() => '');
+      throw new Error(`Resend API HTTP ${res.status}: ${errBody.slice(0, 140)}`);
+    } catch (err: any) {
+      errorDetail = err?.message || 'Resend HTTPS API request failed';
+      console.warn('[OTP Resend API Warning]', errorDetail);
+      if (params.throwOnProdSmtpFailure && process.env.NODE_ENV === 'production') {
+        throw new Error(`ইমেইল OTP পাঠানো যায়নি: ${errorDetail}`);
+      }
+    }
+  } else {
+    const transporter = getMailer();
+    if (!transporter) {
+      errorDetail = 'SMTP Host, User এবং Gmail App Password সেট করা নেই (Source: Not Configured)।';
+    } else {
+      try {
+        await Promise.race([
+          transporter.sendMail({
+            from: fromHeader,
+            replyTo: smtp.fromEmail,
+            to: params.to,
+            subject: params.subject,
+            text: plainText,
+            html: htmlBody,
+          }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('SMTP timeout')), 7000)),
+        ]);
+        return { deliveredVia: 'SMTP', fromTarget };
+      } catch (err: any) {
+        const rawErr = err?.message || 'SMTP connection failed';
+        errorDetail = /timeout|ETIMEDOUT/i.test(rawErr)
+          ? `${rawErr} — Render Free প্ল্যানে SMTP (Port 587/465) ব্লক থাকে। অনুগ্রহ করে Email Provider হিসেবে "Google Apps Script (Free HTTPS)" বা "Brevo HTTPS API" ব্যবহার করুন।`
+          : rawErr;
+        console.warn('[OTP SMTP Warning]', errorDetail);
+        if (params.throwOnProdSmtpFailure && process.env.NODE_ENV === 'production') {
+          throw new Error(errorDetail);
+        }
       }
     }
   }
