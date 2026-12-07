@@ -23,10 +23,9 @@ export interface FulfillmentGatewayInput {
     | 'SSLCZ_SUCCESS'
     | 'FREE_COUPON'
     | 'AUTO_ENROLL'
-    | 'INSTANT_BKASH'
-    | 'INSTANT_NAGAD'
-    | 'INSTANT_ATM_CARD'
-    | 'INSTANT_BANK';
+    | 'MANUAL_BKASH'
+    | 'MANUAL_NAGAD'
+    | 'MANUAL_ROCKET';
 }
 
 export interface FulfillmentResult {

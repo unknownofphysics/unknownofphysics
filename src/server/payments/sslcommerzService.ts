@@ -1,3 +1,5 @@
+import { resolveEffectiveSslCredentials } from './gatewayConfig.ts';
+
 export interface SslCommerzInitInput {
   orderId: string;
   tranId: string;
@@ -13,7 +15,7 @@ export interface SslCommerzInitInput {
 export interface SslCommerzInitResult {
   GatewayPageURL: string;
   sessionkey: string;
-  mode: 'live' | 'sandbox-api' | 'sandbox-simulator';
+  mode: 'live' | 'sandbox-api';
 }
 
 export interface SslCommerzValidationResult {
@@ -24,32 +26,14 @@ export interface SslCommerzValidationResult {
   bankTranId: string;
   amount: number;
   currency: string;
+  cardType?: string;
+  cardIssuer?: string;
+  cardBrand?: string;
   rawPayload: Record<string, unknown>;
 }
 
 export function getSslCommerzConfig() {
-  const storeId = process.env.SSLCZ_STORE_ID?.trim() || '';
-  const storePasswd = process.env.SSLCZ_STORE_PASSWORD?.trim() || '';
-  const isSandbox = (process.env.SSLCZ_IS_SANDBOX || 'true').toLowerCase() !== 'false';
-  const baseUrl = isSandbox
-    ? 'https://sandbox.sslcommerz.com'
-    : 'https://securepay.sslcommerz.com';
-
-  const isConfigured = Boolean(storeId && storePasswd);
-  const mode: 'live' | 'sandbox-api' | 'sandbox-simulator' = !isConfigured
-    ? 'sandbox-simulator'
-    : isSandbox
-      ? 'sandbox-api'
-      : 'live';
-
-  return {
-    storeId,
-    storePasswd,
-    isSandbox,
-    baseUrl,
-    isConfigured,
-    mode,
-  };
+  return resolveEffectiveSslCredentials();
 }
 
 export async function initSslCommerzSession(
@@ -58,14 +42,9 @@ export async function initSslCommerzSession(
   const cfg = getSslCommerzConfig();
 
   if (!cfg.isConfigured) {
-    const simUrl = `${input.origin}/api/payments/sslcommerz/sandbox-checkout?tranId=${encodeURIComponent(
-      input.tranId
-    )}&orderId=${encodeURIComponent(input.orderId)}`;
-    return {
-      GatewayPageURL: simUrl,
-      sessionkey: `sim_ssl_${Date.now()}`,
-      mode: 'sandbox-simulator',
-    };
+    throw new Error(
+      'SSLCommerz গেটওয়ে এখনো কনফিগার করা হয়নি। অ্যাডমিন প্যানেল বা Environment Variables-এ SSLCZ_STORE_ID এবং SSLCZ_STORE_PASSWORD সেট করুন।'
+    );
   }
 
   const form = new URLSearchParams({
@@ -98,6 +77,7 @@ export async function initSslCommerzSession(
       'Content-Type': 'application/x-www-form-urlencoded',
     },
     body: form.toString(),
+    signal: AbortSignal.timeout(20_000),
   });
 
   const data = (await res.json()) as Record<string, any>;
@@ -108,41 +88,52 @@ export async function initSslCommerzSession(
   return {
     GatewayPageURL: String(data.GatewayPageURL),
     sessionkey: String(data.sessionkey || ''),
-    mode: cfg.mode,
+    mode: cfg.isSandbox ? 'sandbox-api' : 'live',
   };
 }
 
 export async function validateSslCommerzPayment(
-  valId: string,
-  simulatedTranId?: string,
-  simulatedAmount?: number
+  valId: string
 ): Promise<SslCommerzValidationResult> {
   const cfg = getSslCommerzConfig();
 
   if (!cfg.isConfigured) {
     return {
-      valid: true,
-      status: 'VALID',
-      tranId: simulatedTranId || '',
-      valId: valId || `VALSIM${Date.now()}`,
-      bankTranId: `SSLSIM${Date.now().toString().slice(-8)}`,
-      amount: simulatedAmount ?? 0,
+      valid: false,
+      status: 'NOT_CONFIGURED',
+      tranId: '',
+      valId: '',
+      bankTranId: '',
+      amount: 0,
       currency: 'BDT',
-      rawPayload: {
-        simulated: true,
-        status: 'VALID',
-        val_id: valId,
-      },
+      rawPayload: { error: 'SSLCommerz is not configured' },
+    };
+  }
+
+  const cleanValId = String(valId || '').trim();
+  if (!cleanValId) {
+    return {
+      valid: false,
+      status: 'MISSING_VAL_ID',
+      tranId: '',
+      valId: '',
+      bankTranId: '',
+      amount: 0,
+      currency: 'BDT',
+      rawPayload: { error: 'Missing val_id' },
     };
   }
 
   const url = new URL(`${cfg.baseUrl}/validator/api/validationserverAPI.php`);
-  url.searchParams.set('val_id', valId);
+  url.searchParams.set('val_id', cleanValId);
   url.searchParams.set('store_id', cfg.storeId);
   url.searchParams.set('store_passwd', cfg.storePasswd);
   url.searchParams.set('format', 'json');
 
-  const res = await fetch(url.toString(), { method: 'GET' });
+  const res = await fetch(url.toString(), {
+    method: 'GET',
+    signal: AbortSignal.timeout(20_000),
+  });
   const data = (await res.json()) as Record<string, any>;
 
   const status = String(data.status || '').toUpperCase();
@@ -152,10 +143,79 @@ export async function validateSslCommerzPayment(
     valid,
     status,
     tranId: String(data.tran_id || ''),
-    valId: String(data.val_id || valId),
-    bankTranId: String(data.bank_tran_id || data.val_id || valId),
+    valId: String(data.val_id || cleanValId),
+    bankTranId: String(data.bank_tran_id || data.val_id || cleanValId),
     amount: Number(data.amount || 0),
-    currency: String(data.currency || 'BDT'),
+    currency: String(data.currency || 'BDT').toUpperCase(),
+    cardType: typeof data.card_type === 'string' ? data.card_type : undefined,
+    cardIssuer: typeof data.card_issuer === 'string' ? data.card_issuer : undefined,
+    cardBrand: typeof data.card_brand === 'string' ? data.card_brand : undefined,
     rawPayload: data,
   };
+}
+
+export async function testSslCommerzConnection(): Promise<{
+  ok: boolean;
+  mode: 'live' | 'sandbox-api' | 'not_configured';
+  message: string;
+}> {
+  const cfg = getSslCommerzConfig();
+  if (!cfg.isConfigured) {
+    return {
+      ok: false,
+      mode: 'not_configured',
+      message: 'SSLCommerz Store ID এবং Store Password এখনো সেট করা নেই।',
+    };
+  }
+
+  try {
+    const form = new URLSearchParams({
+      store_id: cfg.storeId,
+      store_passwd: cfg.storePasswd,
+      total_amount: '10.00',
+      currency: 'BDT',
+      tran_id: `UOPTEST${Date.now()}`,
+      success_url: 'https://example.com/success',
+      fail_url: 'https://example.com/fail',
+      cancel_url: 'https://example.com/cancel',
+      ipn_url: 'https://example.com/ipn',
+      shipping_method: 'NO',
+      product_name: 'Connection Verification',
+      product_category: 'Education',
+      product_profile: 'non-physical-goods',
+      cus_name: 'Test',
+      cus_email: 'test@example.com',
+      cus_add1: 'Dhaka',
+      cus_city: 'Dhaka',
+      cus_postcode: '1200',
+      cus_country: 'Bangladesh',
+      cus_phone: '01700000000',
+    });
+
+    const res = await fetch(`${cfg.baseUrl}/gwprocess/v4/api.php`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const data = (await res.json()) as Record<string, any>;
+    if (res.ok && data.status === 'SUCCESS' && data.GatewayPageURL) {
+      return {
+        ok: true,
+        mode: cfg.isSandbox ? 'sandbox-api' : 'live',
+        message: `SSLCommerz ${cfg.isSandbox ? 'Sandbox' : 'Live'} API সঠিকভাবে কাজ করছে!`,
+      };
+    }
+    return {
+      ok: false,
+      mode: cfg.isSandbox ? 'sandbox-api' : 'live',
+      message: `SSLCommerz যাচাই ব্যর্থ: ${data.failedreason || data.status || 'Invalid Store ID or Password'}`,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      mode: cfg.isSandbox ? 'sandbox-api' : 'live',
+      message: `SSLCommerz সার্ভারে সংযোগ করা যায়নি: ${err?.message || 'Network error'}`,
+    };
+  }
 }

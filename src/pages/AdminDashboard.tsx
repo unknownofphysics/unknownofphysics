@@ -7,7 +7,7 @@ import {
   Settings, Users, CreditCard, CheckCircle2, XCircle, Camera, GraduationCap,
   Download, FileText, File, Mail, Phone, Tag, ShieldCheck, KeyRound, Power, Percent,
   CalendarDays, Eye, Upload, Building2, Briefcase, FolderOpen, ArrowUp, ArrowDown, FileSpreadsheet,
-  QrCode, MapPin, FileCheck2, Send, Database, ShoppingBag
+  QrCode, MapPin, FileCheck2, Send, Database, ShoppingBag, Clock, RefreshCw
 } from 'lucide-react';
 import { useAuth, AdminRole } from '../components/auth/AuthProvider';
 import { useNavigate } from 'react-router-dom';
@@ -354,6 +354,42 @@ export default function AdminDashboard() {
   const [pendingShopOrdersCount, setPendingShopOrdersCount] = useState(0);
   const [confirmRefundOrderId, setConfirmRefundOrderId] = useState<string | null>(null);
   const [refundingOrderId, setRefundingOrderId] = useState<string | null>(null);
+  const [reviewingManualOrderId, setReviewingManualOrderId] = useState<string | null>(null);
+  const [gatewayConfigSummary, setGatewayConfigSummary] = useState<{
+    sslConfigured: boolean;
+    sslMode: 'live' | 'sandbox-api' | 'not_configured';
+    sslSource: 'ENV' | 'ADMIN_PANEL' | 'NONE';
+    sslStoreIdMasked: string;
+    hasSslStorePasswd: boolean;
+    sslIsSandbox: boolean;
+    bkashConfigured: boolean;
+    bkashMode: 'live' | 'sandbox-api' | 'not_configured';
+    bkashSource: 'ENV' | 'ADMIN_PANEL' | 'NONE';
+    bkashAppKeyMasked: string;
+    bkashUsernameMasked: string;
+    hasBkashAppSecret: boolean;
+    hasBkashPassword: boolean;
+    bkashIsSandbox: boolean;
+    manualChannels: { BKASH: string; NAGAD: string; ROCKET: string };
+    manualConfigured: boolean;
+  } | null>(null);
+  const [gatewayForm, setGatewayForm] = useState({
+    sslStoreId: '',
+    sslStorePasswd: '',
+    sslIsSandbox: true,
+    bkashAppKey: '',
+    bkashAppSecret: '',
+    bkashUsername: '',
+    bkashPassword: '',
+    bkashIsSandbox: true,
+  });
+  const [savingGatewayConfig, setSavingGatewayConfig] = useState(false);
+  const [testingGateway, setTestingGateway] = useState<'SSLCOMMERZ' | 'BKASH' | null>(null);
+  const [gatewayTestResult, setGatewayTestResult] = useState<{
+    gateway: string;
+    ok: boolean;
+    message: string;
+  } | null>(null);
   const [confirmDeleteCourseId, setConfirmDeleteCourseId] = useState<string | null>(null);
   const [confirmDeleteStudentId, setConfirmDeleteStudentId] = useState<string | null>(null);
   const [deletingStudentId, setDeletingStudentId] = useState<string | null>(null);
@@ -462,6 +498,29 @@ export default function AdminDashboard() {
     }
   }, [getAdminHeaders]);
 
+  const refreshGatewayConfig = useCallback(async () => {
+    try {
+      const res = await fetch('/api/payments/admin/gateway-config', {
+        headers: getAdminHeaders(false),
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.config) {
+          setGatewayConfigSummary(data.config);
+          setGatewayForm((prev) => ({
+            ...prev,
+            sslIsSandbox: Boolean(data.config.sslIsSandbox),
+            bkashIsSandbox: Boolean(data.config.bkashIsSandbox),
+          }));
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, [getAdminHeaders]);
+
   const refreshGroupVerifications = useCallback(async () => {
     try {
       const res = await fetch('/api/payments/admin/group-verifications', {
@@ -471,7 +530,12 @@ export default function AdminDashboard() {
       });
       if (res.ok) {
         const data = await res.json();
-        setGroupVerifications(Array.isArray(data.verifications) ? data.verifications : []);
+        const list = Array.isArray(data.verifications)
+          ? data.verifications
+          : Array.isArray(data.items)
+            ? data.items
+            : [];
+        setGroupVerifications(list);
       }
     } catch {
       // ignore
@@ -751,6 +815,7 @@ export default function AdminDashboard() {
       refreshServerStudents();
       refreshLessonCounts();
       refreshServerOrders();
+      refreshGatewayConfig();
       refreshGroupVerifications();
       refreshMentorApplications();
       refreshCoupons();
@@ -772,6 +837,7 @@ export default function AdminDashboard() {
     refreshServerStudents,
     refreshLessonCounts,
     refreshServerOrders,
+    refreshGatewayConfig,
     refreshGroupVerifications,
     refreshMentorApplications,
     refreshCoupons,
@@ -1698,6 +1764,131 @@ export default function AdminDashboard() {
     const updated = paymentRequests.map(p => p.id === id ? { ...p, status: 'REJECTED' } : p);
     setPaymentRequests(updated as any);
     saveData('pending_payments_local', updated);
+  };
+
+  const handleReviewManualOrder = async (orderId: string, action: 'APPROVE' | 'REJECT') => {
+    setReviewingManualOrderId(orderId);
+    try {
+      const res = await fetch(`/api/payments/admin/manual-orders/${encodeURIComponent(orderId)}/review`, {
+        method: 'POST',
+        headers: getAdminHeaders(true),
+        credentials: 'same-origin',
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'পেমেন্ট রিভিউ সম্পন্ন করা যায়নি।');
+        return;
+      }
+      showToast(
+        action === 'APPROVE'
+          ? 'পেমেন্ট ভেরিফাই হয়েছে ও শিক্ষার্থীর কোর্স অ্যাক্সেস আনলক করা হয়েছে!'
+          : 'পেমেন্ট রিকোয়েস্টটি বাতিল (Reject) করা হয়েছে।'
+      );
+      await Promise.all([refreshServerOrders(), refreshGroupVerifications()]);
+    } catch {
+      showToast('নেটওয়ার্ক ত্রুটি — অর্ডার রিভিউ করা যায়নি।');
+    } finally {
+      setReviewingManualOrderId(null);
+    }
+  };
+
+  const handleSaveGatewayConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingGatewayConfig(true);
+    setGatewayTestResult(null);
+    try {
+      const payload: Record<string, unknown> = {
+        sslIsSandbox: gatewayForm.sslIsSandbox,
+        bkashIsSandbox: gatewayForm.bkashIsSandbox,
+      };
+      if (gatewayForm.sslStoreId.trim()) payload.sslStoreId = gatewayForm.sslStoreId.trim();
+      if (gatewayForm.sslStorePasswd.trim()) payload.sslStorePasswd = gatewayForm.sslStorePasswd.trim();
+      if (gatewayForm.bkashAppKey.trim()) payload.bkashAppKey = gatewayForm.bkashAppKey.trim();
+      if (gatewayForm.bkashAppSecret.trim()) payload.bkashAppSecret = gatewayForm.bkashAppSecret.trim();
+      if (gatewayForm.bkashUsername.trim()) payload.bkashUsername = gatewayForm.bkashUsername.trim();
+      if (gatewayForm.bkashPassword.trim()) payload.bkashPassword = gatewayForm.bkashPassword.trim();
+
+      const res = await fetch('/api/payments/admin/gateway-config', {
+        method: 'POST',
+        headers: getAdminHeaders(true),
+        credentials: 'same-origin',
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'গেটওয়ে সেটিংস সংরক্ষণ করা যায়নি।');
+        return;
+      }
+      if (data.config) {
+        setGatewayConfigSummary(data.config);
+      }
+      setGatewayForm((prev) => ({
+        ...prev,
+        sslStoreId: '',
+        sslStorePasswd: '',
+        bkashAppKey: '',
+        bkashAppSecret: '',
+        bkashUsername: '',
+        bkashPassword: '',
+      }));
+      showToast('Payment Gateway (SSLCommerz & bKash) কনফিগারেশন সংরক্ষিত হয়েছে!');
+    } catch {
+      showToast('নেটওয়ার্ক ত্রুটির কারণে গেটওয়ে কনফিগারেশন সংরক্ষণ করা যায়নি।');
+    } finally {
+      setSavingGatewayConfig(false);
+    }
+  };
+
+  const handleClearGatewayConfig = async (target: 'SSL' | 'BKASH') => {
+    setSavingGatewayConfig(true);
+    setGatewayTestResult(null);
+    try {
+      const res = await fetch('/api/payments/admin/gateway-config', {
+        method: 'POST',
+        headers: getAdminHeaders(true),
+        credentials: 'same-origin',
+        body: JSON.stringify(target === 'SSL' ? { clearSsl: true } : { clearBkash: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.config) {
+        setGatewayConfigSummary(data.config);
+        showToast(
+          target === 'SSL'
+            ? 'SSLCommerz Admin Credentials মুছে ফেলা হয়েছে।'
+            : 'bKash Admin Credentials মুছে ফেলা হয়েছে।'
+        );
+      }
+    } finally {
+      setSavingGatewayConfig(false);
+    }
+  };
+
+  const handleTestGatewayConnection = async (gateway: 'SSLCOMMERZ' | 'BKASH') => {
+    setTestingGateway(gateway);
+    setGatewayTestResult(null);
+    try {
+      const res = await fetch('/api/payments/admin/gateway-test', {
+        method: 'POST',
+        headers: getAdminHeaders(true),
+        credentials: 'same-origin',
+        body: JSON.stringify({ gateway }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setGatewayTestResult({
+        gateway,
+        ok: Boolean(data.ok),
+        message: data.message || 'গেটওয়ে পরীক্ষা সম্পন্ন।',
+      });
+    } catch {
+      setGatewayTestResult({
+        gateway,
+        ok: false,
+        message: 'নেটওয়ার্ক ত্রুটির কারণে গেটওয়ে পরীক্ষা করা যায়নি।',
+      });
+    } finally {
+      setTestingGateway(null);
+    }
   };
 
   const handleToggleGlobalCoupons = async () => {
@@ -4095,6 +4286,102 @@ export default function AdminDashboard() {
                   )}
                 </div>
 
+                {/* Pending Manual Send Money Verification Queue */}
+                {(() => {
+                  const pendingManualOrders = serverOrders.filter(
+                    (ord) => ord.status === 'PENDING' && ord.metadata?.manualVerification
+                  );
+                  return (
+                    <div className="mb-8 p-5 sm:p-6 rounded-3xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/50 dark:bg-amber-950/20 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h3 className="text-lg font-extrabold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
+                            <Clock className="w-5 h-5 text-amber-600" />
+                            Pending Manual Send Money Verifications ({pendingManualOrders.length})
+                          </h3>
+                          <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                            শিক্ষার্থীদের পাঠানো Send Money (TrxID) আপনার bKash/Nagad/Rocket অ্যাকাউন্টে যাচাই করে Approve করলেই কোর্স আনলক হবে।
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={refreshServerOrders}
+                          className="px-3.5 py-2 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold flex items-center gap-1.5"
+                        >
+                          <RefreshCw size={13} />
+                          Refresh
+                        </button>
+                      </div>
+
+                      {pendingManualOrders.length === 0 ? (
+                        <div className="py-6 text-center rounded-2xl bg-white/80 dark:bg-slate-900/60 border border-amber-200/60 dark:border-amber-800/40 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                          বর্তমানে কোনো পেন্ডিং ম্যানুয়াল পেমেন্ট যাচাইয়ের অপেক্ষায় নেই।
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          {pendingManualOrders.map((ord) => (
+                            <div
+                              key={ord.id}
+                              className="p-4 sm:p-5 bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800/60 rounded-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-sm"
+                            >
+                              <div className="space-y-1.5 min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-bold text-slate-900 dark:text-white text-sm">
+                                    {ord.metadata?.studentName || 'Student'}
+                                  </span>
+                                  {ord.metadata?.studentRoll && (
+                                    <span className="text-xs font-mono font-bold text-blue-600 dark:text-blue-400 tabular-nums">
+                                      ({ord.metadata.studentRoll})
+                                    </span>
+                                  )}
+                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300">
+                                    {ord.gateway} · PENDING REVIEW
+                                  </span>
+                                </div>
+                                <p className="text-xs font-bold text-slate-800 dark:text-slate-200 tabular-nums">
+                                  {ord.courseTitle} · <span className="text-emerald-600 dark:text-emerald-400">৳{ord.amount}</span>
+                                </p>
+                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+                                  <span>
+                                    Sender: <strong className="font-mono text-slate-900 dark:text-white">{ord.metadata?.senderNumber || 'N/A'}</strong>
+                                  </span>
+                                  <span>
+                                    TrxID: <strong className="font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-blue-700 dark:text-blue-300">{ord.gatewayTransactionId}</strong>
+                                  </span>
+                                  {ord.metadata?.recipientNumber && (
+                                    <span>To: {ord.metadata.recipientNumber}</span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={reviewingManualOrderId === ord.id}
+                                  onClick={() => handleReviewManualOrder(ord.id, 'APPROVE')}
+                                  className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                                >
+                                  <CheckCircle2 size={14} />
+                                  Verify &amp; Approve Payment
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={reviewingManualOrderId === ord.id}
+                                  onClick={() => handleReviewManualOrder(ord.id, 'REJECT')}
+                                  className="px-4 py-2.5 bg-white dark:bg-slate-800 border border-red-200 dark:border-red-900 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-xl text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                                >
+                                  <XCircle size={14} />
+                                  Reject
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <div>
@@ -4134,7 +4421,9 @@ export default function AdminDashboard() {
                                 className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
                                   ord.status === 'SUCCESS'
                                     ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
-                                    : ord.status === 'REFUNDED'
+                                    : ord.status === 'PENDING'
+                                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                                    : ord.status === 'REFUNDED' || ord.status === 'FAILED'
                                     ? 'bg-red-100 text-red-700 dark:bg-red-950/70 dark:text-red-300'
                                     : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
                                 }`}
@@ -4144,6 +4433,11 @@ export default function AdminDashboard() {
                               <span className="text-[11px] font-bold text-blue-600 dark:text-blue-400">
                                 {ord.gateway}
                               </span>
+                              {ord.gatewayTransactionId && (
+                                <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                                  Trx: {ord.gatewayTransactionId}
+                                </span>
+                              )}
                             </div>
                             <p className="font-bold text-slate-900 dark:text-white text-sm truncate tabular-nums">
                               {ord.courseTitle} · ৳{ord.amount}
@@ -5342,23 +5636,245 @@ export default function AdminDashboard() {
 
                    <hr className="border-slate-100 dark:border-slate-800" />
 
-                   <h3 className="text-xl font-black uppercase italic tracking-tighter text-slate-900 dark:text-white flex items-center gap-3">
-                     <CreditCard className="text-emerald-600" /> Payment Recipient Numbers
-                   </h3>
+                   <div className="flex flex-wrap items-center justify-between gap-3">
+                     <h3 className="text-xl font-black uppercase italic tracking-tighter text-slate-900 dark:text-white flex items-center gap-3">
+                       <CreditCard className="text-emerald-600" /> Payment Recipient Numbers (Manual Send Money + TrxID)
+                     </h3>
+                     <button
+                       type="button"
+                       onClick={async () => {
+                         saveData('restored_settings', siteSettings);
+                         await pushServerCatalog({ settings: siteSettings });
+                         window.dispatchEvent(new Event('uop-settings-updated'));
+                         await refreshGatewayConfig();
+                         showToast('Payment Recipient Numbers সংরক্ষিত হয়েছে!');
+                       }}
+                       className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold"
+                     >
+                       Save Numbers
+                     </button>
+                   </div>
 
                    <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
                       <div className="space-y-2">
                          <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest px-2">bKash Personal</label>
-                         <input className="w-full px-6 py-4 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl font-black focus:bg-white dark:focus:bg-slate-900 transition-all outline-none text-slate-900 dark:text-white" value={siteSettings.bkashNumber} onChange={e => setSiteSettings({...siteSettings, bkashNumber: e.target.value})} />
+                         <input className="w-full px-6 py-4 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl font-black focus:bg-white dark:focus:bg-slate-900 transition-all outline-none text-slate-900 dark:text-white" value={siteSettings.bkashNumber} onChange={e => setSiteSettings({...siteSettings, bkashNumber: e.target.value})} placeholder="017XXXXXXXX" />
                       </div>
                       <div className="space-y-2">
                          <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest px-2">Nagad Personal</label>
-                         <input className="w-full px-6 py-4 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl font-black focus:bg-white dark:focus:bg-slate-900 transition-all outline-none text-slate-900 dark:text-white" value={siteSettings.nagadNumber} onChange={e => setSiteSettings({...siteSettings, nagadNumber: e.target.value})} />
+                         <input className="w-full px-6 py-4 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl font-black focus:bg-white dark:focus:bg-slate-900 transition-all outline-none text-slate-900 dark:text-white" value={siteSettings.nagadNumber} onChange={e => setSiteSettings({...siteSettings, nagadNumber: e.target.value})} placeholder="017XXXXXXXX" />
                       </div>
                       <div className="space-y-2">
                          <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest px-2">Rocket Personal</label>
-                         <input className="w-full px-6 py-4 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl font-black focus:bg-white dark:focus:bg-slate-900 transition-all outline-none text-slate-900 dark:text-white" value={siteSettings.rocketNumber} onChange={e => setSiteSettings({...siteSettings, rocketNumber: e.target.value})} />
+                         <input className="w-full px-6 py-4 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl font-black focus:bg-white dark:focus:bg-slate-900 transition-all outline-none text-slate-900 dark:text-white" value={siteSettings.rocketNumber} onChange={e => setSiteSettings({...siteSettings, rocketNumber: e.target.value})} placeholder="017XXXXXXXX" />
                       </div>
+                   </div>
+
+                   {/* Automated Payment Gateway Setup (SSLCommerz & Direct bKash PGW) */}
+                   <div className="pt-8 mt-8 border-t border-slate-100 dark:border-slate-800 space-y-5">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h3 className="text-xl font-black uppercase italic tracking-tighter text-slate-900 dark:text-white flex items-center gap-3">
+                            <ShieldCheck className="text-emerald-600" /> Automated Payment Gateway (SSLCommerz &amp; bKash PGW)
+                          </h3>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                            SSLCommerz যুক্ত করলে bKash, Nagad, Rocket, VISA/Mastercard ও Net Banking-এ অটোমেটিক টাকা কেটে কোর্স আনলক হবে। কীগুলো সার্ভারে সুরক্ষিত থাকে।
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`px-3 py-1 rounded-md text-[10px] font-black uppercase tracking-wider ${
+                              gatewayConfigSummary?.sslConfigured
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                            }`}
+                          >
+                            SSLCommerz: {gatewayConfigSummary?.sslConfigured ? (gatewayConfigSummary.sslIsSandbox ? 'Sandbox API' : 'Live') : 'Not Set'}
+                          </span>
+                          <span
+                            className={`px-3 py-1 rounded-md text-[10px] font-black uppercase tracking-wider ${
+                              gatewayConfigSummary?.bkashConfigured
+                                ? 'bg-pink-100 text-pink-700 dark:bg-pink-950/60 dark:text-pink-300'
+                                : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
+                          >
+                            bKash PGW: {gatewayConfigSummary?.bkashConfigured ? (gatewayConfigSummary.bkashIsSandbox ? 'Sandbox' : 'Live') : 'Optional'}
+                          </span>
+                        </div>
+                      </div>
+
+                      <form
+                        onSubmit={handleSaveGatewayConfig}
+                        className="p-6 sm:p-8 rounded-[2.5rem] border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 space-y-6"
+                      >
+                        {/* SSLCommerz Credentials */}
+                        <div className="space-y-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h4 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">
+                              1. SSLCommerz Credentials (bKash + Nagad + Rocket + Cards + Bank)
+                            </h4>
+                            {gatewayConfigSummary?.sslSource === 'ADMIN_PANEL' && (
+                              <button
+                                type="button"
+                                onClick={() => handleClearGatewayConfig('SSL')}
+                                className="text-xs font-bold text-red-600 dark:text-red-400 hover:underline"
+                              >
+                                Clear Saved SSL Keys
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div className="space-y-1.5">
+                              <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest px-1">
+                                SSLCommerz Store ID {gatewayConfigSummary?.sslStoreIdMasked ? `(${gatewayConfigSummary.sslStoreIdMasked})` : ''}
+                              </label>
+                              <input
+                                type="text"
+                                placeholder={gatewayConfigSummary?.sslStoreIdMasked || 'যেমন: unknown67abc...'}
+                                value={gatewayForm.sslStoreId}
+                                onChange={(e) => setGatewayForm((p) => ({ ...p, sslStoreId: e.target.value }))}
+                                className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl font-mono text-sm font-bold text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest px-1">
+                                Store Password {gatewayConfigSummary?.hasSslStorePasswd ? '(Saved — পরিবর্তন করতে নতুন দিন)' : ''}
+                              </label>
+                              <input
+                                type="password"
+                                autoComplete="new-password"
+                                placeholder={gatewayConfigSummary?.hasSslStorePasswd ? '••••••••••' : 'SSLCommerz Store Password'}
+                                value={gatewayForm.sslStorePasswd}
+                                onChange={(e) => setGatewayForm((p) => ({ ...p, sslStorePasswd: e.target.value }))}
+                                className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl font-mono text-sm font-bold text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                              />
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest px-1">
+                                Environment Mode
+                              </label>
+                              <select
+                                value={gatewayForm.sslIsSandbox ? 'sandbox' : 'live'}
+                                onChange={(e) =>
+                                  setGatewayForm((p) => ({ ...p, sslIsSandbox: e.target.value === 'sandbox' }))
+                                }
+                                className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl text-sm font-bold text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                              >
+                                <option value="sandbox">Sandbox Test Mode (sandbox.sslcommerz.com)</option>
+                                <option value="live">Live Production (securepay.sslcommerz.com)</option>
+                              </select>
+                            </div>
+                          </div>
+                        </div>
+
+                        <hr className="border-slate-200 dark:border-slate-800" />
+
+                        {/* Optional Direct bKash Tokenized PGW */}
+                        <div className="space-y-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h4 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-wider">
+                              2. Direct bKash Merchant API (Optional — SSLCommerz ছাড়া সরাসরি bKash PGW চাইলে)
+                            </h4>
+                            {gatewayConfigSummary?.bkashSource === 'ADMIN_PANEL' && (
+                              <button
+                                type="button"
+                                onClick={() => handleClearGatewayConfig('BKASH')}
+                                className="text-xs font-bold text-red-600 dark:text-red-400 hover:underline"
+                              >
+                                Clear Saved bKash Keys
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <input
+                              type="text"
+                              placeholder={gatewayConfigSummary?.bkashAppKeyMasked ? `App Key (${gatewayConfigSummary.bkashAppKeyMasked})` : 'bKash App Key'}
+                              value={gatewayForm.bkashAppKey}
+                              onChange={(e) => setGatewayForm((p) => ({ ...p, bkashAppKey: e.target.value }))}
+                              className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl font-mono text-sm font-bold text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                            />
+                            <input
+                              type="password"
+                              autoComplete="new-password"
+                              placeholder={gatewayConfigSummary?.hasBkashAppSecret ? 'App Secret (Saved)' : 'bKash App Secret'}
+                              value={gatewayForm.bkashAppSecret}
+                              onChange={(e) => setGatewayForm((p) => ({ ...p, bkashAppSecret: e.target.value }))}
+                              className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl font-mono text-sm font-bold text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                            />
+                            <input
+                              type="text"
+                              placeholder={gatewayConfigSummary?.bkashUsernameMasked ? `Username (${gatewayConfigSummary.bkashUsernameMasked})` : 'bKash Merchant Username'}
+                              value={gatewayForm.bkashUsername}
+                              onChange={(e) => setGatewayForm((p) => ({ ...p, bkashUsername: e.target.value }))}
+                              className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl font-mono text-sm font-bold text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                            />
+                            <input
+                              type="password"
+                              autoComplete="new-password"
+                              placeholder={gatewayConfigSummary?.hasBkashPassword ? 'Password (Saved)' : 'bKash Merchant Password'}
+                              value={gatewayForm.bkashPassword}
+                              onChange={(e) => setGatewayForm((p) => ({ ...p, bkashPassword: e.target.value }))}
+                              className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl font-mono text-sm font-bold text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                            />
+                            <select
+                              value={gatewayForm.bkashIsSandbox ? 'sandbox' : 'live'}
+                              onChange={(e) =>
+                                setGatewayForm((p) => ({ ...p, bkashIsSandbox: e.target.value === 'sandbox' }))
+                              }
+                              className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl text-sm font-bold text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                            >
+                              <option value="sandbox">bKash Sandbox Mode</option>
+                              <option value="live">bKash Live Production</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        {gatewayTestResult && (
+                          <div
+                            className={`p-3.5 rounded-2xl border text-xs font-bold ${
+                              gatewayTestResult.ok
+                                ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                            }`}
+                          >
+                            [{gatewayTestResult.gateway}] {gatewayTestResult.message}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={testingGateway !== null}
+                              onClick={() => handleTestGatewayConnection('SSLCOMMERZ')}
+                              className="px-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 rounded-xl text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                            >
+                              {testingGateway === 'SSLCOMMERZ' ? 'Testing SSLCommerz...' : 'Test SSLCommerz'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={testingGateway !== null}
+                              onClick={() => handleTestGatewayConnection('BKASH')}
+                              className="px-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 rounded-xl text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                            >
+                              {testingGateway === 'BKASH' ? 'Testing bKash...' : 'Test bKash PGW'}
+                            </button>
+                          </div>
+
+                          <button
+                            type="submit"
+                            disabled={savingGatewayConfig}
+                            className="px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-2 disabled:opacity-50"
+                          >
+                            {savingGatewayConfig ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                            Save Gateway Keys
+                          </button>
+                        </div>
+                      </form>
                    </div>
 
                    <div className="pt-10 mt-10 border-t border-slate-100 dark:border-slate-800 space-y-6">

@@ -27,7 +27,7 @@ interface OrderStatusResponse {
     courseSlug: string;
     courseTitle: string;
     amount: number;
-    gateway: 'BKASH' | 'NAGAD' | 'ATM_CARD' | 'BANK' | 'SSLCOMMERZ' | 'FREE_ENROLL';
+    gateway: 'BKASH' | 'NAGAD' | 'ROCKET' | 'ATM_CARD' | 'BANK' | 'SSLCOMMERZ' | 'AUTO' | 'FREE_ENROLL';
     status: 'PENDING' | 'SUCCESS' | 'FAILED' | 'CANCELLED' | 'REFUNDED';
     gatewayTransactionId: string | null;
     promoCodeDiscount: number;
@@ -192,6 +192,58 @@ export default function PaymentSuccessPage() {
               <button
                 onClick={() => navigate('/courses')}
                 className="mt-4 px-6 py-3 bg-slate-900 dark:bg-blue-600 text-white rounded-xl text-sm font-bold"
+              >
+                কোর্স তালিকায় ফিরে যান
+              </button>
+            </div>
+          ) : data.order.status !== 'SUCCESS' || data.enrollment?.status !== 'ACTIVE' ? (
+            <div className="py-8 space-y-5 text-center">
+              <div className="w-16 h-16 rounded-2xl bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto border border-amber-200 dark:border-amber-800">
+                <AlertTriangle className="w-9 h-9" />
+              </div>
+              <div className="space-y-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-3 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                  {data.order.status === 'PENDING' ? 'Pending Admin Verification' : data.order.status}
+                </span>
+                <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+                  {data.order.status === 'PENDING'
+                    ? 'আপনার পেমেন্ট এখনো যাচাইয়ের অপেক্ষায় রয়েছে'
+                    : 'অ্যাক্সেস চালু হয়নি'}
+                </h1>
+                <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                  {data.order.status === 'PENDING'
+                    ? 'টাকা প্রাপ্তি ও Transaction ID যাচাই করে অ্যাডমিন অ্যাপ্রুভ করলেই আপনার কোর্স অ্যাক্সেস চালু হবে।'
+                    : 'এই অর্ডারের পেমেন্ট যাচাই সম্পন্ন হয়নি বা বাতিল হয়েছে।'}
+                </p>
+              </div>
+              <div className="bg-slate-50 dark:bg-slate-800/70 rounded-2xl p-5 border border-slate-200 dark:border-slate-700 text-left space-y-2 text-sm max-w-md mx-auto">
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">কোর্স</span>
+                  <span className="font-bold text-slate-900 dark:text-white text-right">
+                    {data.order.courseTitle}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">মাধ্যম</span>
+                  <span className="font-bold text-slate-900 dark:text-white">{data.order.gateway}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400">TRX ID</span>
+                  <span className="font-mono font-bold text-slate-900 dark:text-white">
+                    {data.order.gatewayTransactionId || data.order.id}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+                  <span className="text-slate-600 dark:text-slate-300 font-semibold">পরিমাণ</span>
+                  <span className="font-extrabold text-slate-900 dark:text-white tabular-nums">
+                    ৳{data.order.amount.toLocaleString('en-US')}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/courses')}
+                className="px-6 py-3 bg-slate-900 dark:bg-blue-600 text-white rounded-xl text-sm font-bold"
               >
                 কোর্স তালিকায় ফিরে যান
               </button>

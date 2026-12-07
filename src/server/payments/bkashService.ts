@@ -1,8 +1,10 @@
+import { resolveEffectiveBkashCredentials } from './gatewayConfig.ts';
+
 export interface BkashGrantTokenResult {
   idToken: string;
   refreshToken: string;
   expiresAt: number;
-  mode: 'live' | 'sandbox-api' | 'sandbox-simulator';
+  mode: 'live' | 'sandbox-api';
 }
 
 export interface BkashCreatePaymentInput {
@@ -17,7 +19,7 @@ export interface BkashCreatePaymentResult {
   paymentID: string;
   bkashURL: string;
   merchantInvoiceNumber: string;
-  mode: 'live' | 'sandbox-api' | 'sandbox-simulator';
+  mode: 'live' | 'sandbox-api';
 }
 
 export interface BkashExecutePaymentResult {
@@ -34,35 +36,13 @@ interface TokenCache {
   idToken: string;
   refreshToken: string;
   expiresAt: number;
+  sig: string;
 }
 
 let tokenCache: TokenCache | null = null;
 
 export function getBkashConfig() {
-  const baseUrl = (
-    process.env.BKASH_BASE_URL || 'https://tokenized.sandbox.bka.sh/v1.2.0-beta'
-  ).replace(/\/+$/, '');
-  const appKey = process.env.BKASH_APP_KEY?.trim() || '';
-  const appSecret = process.env.BKASH_APP_SECRET?.trim() || '';
-  const username = process.env.BKASH_USERNAME?.trim() || '';
-  const password = process.env.BKASH_PASSWORD?.trim() || '';
-
-  const isConfigured = Boolean(appKey && appSecret && username && password);
-  const mode: 'live' | 'sandbox-api' | 'sandbox-simulator' = !isConfigured
-    ? 'sandbox-simulator'
-    : baseUrl.includes('sandbox')
-      ? 'sandbox-api'
-      : 'live';
-
-  return {
-    baseUrl,
-    appKey,
-    appSecret,
-    username,
-    password,
-    isConfigured,
-    mode,
-  };
+  return resolveEffectiveBkashCredentials();
 }
 
 export async function grantBkashToken(
@@ -71,27 +51,25 @@ export async function grantBkashToken(
   const cfg = getBkashConfig();
 
   if (!cfg.isConfigured) {
-    return {
-      idToken: 'sim_bkash_token',
-      refreshToken: 'sim_bkash_refresh',
-      expiresAt: Date.now() + 3600 * 1000,
-      mode: 'sandbox-simulator',
-    };
+    throw new Error(
+      'bKash Merchant Tokenized API এখনো কনফিগার করা হয়নি। SSLCommerz অথবা ভেরিফায়েড Manual Send Money ব্যবহার করুন।'
+    );
   }
 
+  const sig = `${cfg.baseUrl}:${cfg.appKey}:${cfg.username}`;
+  const mode: 'live' | 'sandbox-api' = cfg.isSandbox ? 'sandbox-api' : 'live';
   const now = Date.now();
-  // Return cached token if still valid with 60s safety margin
-  if (!forceRefresh && tokenCache && tokenCache.expiresAt - 60_000 > now) {
+
+  if (!forceRefresh && tokenCache && tokenCache.sig === sig && tokenCache.expiresAt - 60_000 > now) {
     return {
       idToken: tokenCache.idToken,
       refreshToken: tokenCache.refreshToken,
       expiresAt: tokenCache.expiresAt,
-      mode: cfg.mode,
+      mode,
     };
   }
 
-  // Try refresh token first if available
-  if (!forceRefresh && tokenCache?.refreshToken) {
+  if (!forceRefresh && tokenCache && tokenCache.sig === sig && tokenCache.refreshToken) {
     try {
       const refreshRes = await fetch(`${cfg.baseUrl}/tokenized/checkout/token/refresh`, {
         method: 'POST',
@@ -106,6 +84,7 @@ export async function grantBkashToken(
           app_secret: cfg.appSecret,
           refresh_token: tokenCache.refreshToken,
         }),
+        signal: AbortSignal.timeout(15_000),
       });
 
       const refreshData = (await refreshRes.json()) as Record<string, any>;
@@ -115,10 +94,13 @@ export async function grantBkashToken(
           idToken: String(refreshData.id_token),
           refreshToken: String(refreshData.refresh_token || tokenCache.refreshToken),
           expiresAt: Date.now() + expiresInSec * 1000,
+          sig,
         };
         return {
-          ...tokenCache,
-          mode: cfg.mode,
+          idToken: tokenCache.idToken,
+          refreshToken: tokenCache.refreshToken,
+          expiresAt: tokenCache.expiresAt,
+          mode,
         };
       }
     } catch {
@@ -138,6 +120,7 @@ export async function grantBkashToken(
       app_key: cfg.appKey,
       app_secret: cfg.appSecret,
     }),
+    signal: AbortSignal.timeout(15_000),
   });
 
   const data = (await res.json()) as Record<string, any>;
@@ -152,11 +135,14 @@ export async function grantBkashToken(
     idToken: String(data.id_token),
     refreshToken: String(data.refresh_token || ''),
     expiresAt: Date.now() + expiresInSec * 1000,
+    sig,
   };
 
   return {
-    ...tokenCache,
-    mode: cfg.mode,
+    idToken: tokenCache.idToken,
+    refreshToken: tokenCache.refreshToken,
+    expiresAt: tokenCache.expiresAt,
+    mode,
   };
 }
 
@@ -164,21 +150,13 @@ export async function createBkashPayment(
   input: BkashCreatePaymentInput
 ): Promise<BkashCreatePaymentResult> {
   const cfg = getBkashConfig();
-  const merchantInvoiceNumber = `INV-${input.orderId.slice(-10).toUpperCase()}`;
-
   if (!cfg.isConfigured) {
-    const paymentID = `TR0011SIM${Date.now()}`;
-    const simUrl = `${input.origin}/api/payments/bkash/sandbox-checkout?paymentID=${encodeURIComponent(
-      paymentID
-    )}&orderId=${encodeURIComponent(input.orderId)}`;
-    return {
-      paymentID,
-      bkashURL: simUrl,
-      merchantInvoiceNumber,
-      mode: 'sandbox-simulator',
-    };
+    throw new Error(
+      'bKash Merchant Tokenized API এখনো কনফিগার করা হয়নি।'
+    );
   }
 
+  const merchantInvoiceNumber = `INV-${input.orderId.slice(-10).toUpperCase()}`;
   const token = await grantBkashToken();
   const res = await fetch(`${cfg.baseUrl}/tokenized/checkout/create`, {
     method: 'POST',
@@ -197,6 +175,7 @@ export async function createBkashPayment(
       intent: 'sale',
       merchantInvoiceNumber,
     }),
+    signal: AbortSignal.timeout(20_000),
   });
 
   const data = (await res.json()) as Record<string, any>;
@@ -208,30 +187,17 @@ export async function createBkashPayment(
     paymentID: String(data.paymentID),
     bkashURL: String(data.bkashURL),
     merchantInvoiceNumber: String(data.merchantInvoiceNumber || merchantInvoiceNumber),
-    mode: cfg.mode,
+    mode: cfg.isSandbox ? 'sandbox-api' : 'live',
   };
 }
 
 export async function executeBkashPayment(
-  paymentID: string,
-  expectedAmount?: number
+  paymentID: string
 ): Promise<BkashExecutePaymentResult> {
   const cfg = getBkashConfig();
 
   if (!cfg.isConfigured) {
-    return {
-      paymentID,
-      trxID: `BKSIM${Date.now().toString().slice(-8)}`,
-      transactionStatus: 'Completed',
-      amount: expectedAmount ?? 0,
-      currency: 'BDT',
-      merchantInvoiceNumber: 'SIMULATED',
-      rawPayload: {
-        simulated: true,
-        paymentID,
-        transactionStatus: 'Completed',
-      },
-    };
+    throw new Error('bKash Merchant Tokenized API কনফিগার করা নেই; পেমেন্ট সম্পন্ন করা যায়নি।');
   }
 
   const token = await grantBkashToken();
@@ -251,7 +217,6 @@ export async function executeBkashPayment(
     });
     data = (await res.json()) as Record<string, any>;
   } catch {
-    // Per bKash spec: if execute times out, query payment status
     const queryRes = await fetch(`${cfg.baseUrl}/tokenized/checkout/payment/status`, {
       method: 'POST',
       headers: {
@@ -261,6 +226,7 @@ export async function executeBkashPayment(
         'X-App-Key': cfg.appKey,
       },
       body: JSON.stringify({ paymentID }),
+      signal: AbortSignal.timeout(15_000),
     });
     data = (await queryRes.json()) as Record<string, any>;
   }
@@ -276,7 +242,7 @@ export async function executeBkashPayment(
     trxID: String(data.trxID),
     transactionStatus: String(data.transactionStatus),
     amount: Number(data.amount),
-    currency: String(data.currency || 'BDT'),
+    currency: String(data.currency || 'BDT').toUpperCase(),
     merchantInvoiceNumber: String(data.merchantInvoiceNumber || ''),
     rawPayload: data,
   };

@@ -1,26 +1,22 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
+  ArrowRight,
+  Check,
   CheckCircle2,
+  Clock,
+  Copy,
   CreditCard,
   Loader2,
-  Lock,
   ShieldCheck,
   Smartphone,
   Tag,
-  AlertCircle,
-  ArrowRight,
-  Landmark,
   Wallet,
-  ArrowLeft,
-  KeyRound,
-  Eye,
-  EyeOff,
-  RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthProvider';
 import { safeJsonParse, safeSetLocal } from '../../lib/catalogSync';
 
-export type PaymentChannel = 'BKASH' | 'NAGAD' | 'ATM_CARD' | 'BANK';
+export type ManualWalletChannel = 'BKASH' | 'NAGAD' | 'ROCKET';
 
 export interface CheckoutCourse {
   id: string;
@@ -36,90 +32,71 @@ interface CheckoutCardProps {
   onEnrolledSuccess?: (courseSlug: string) => void;
 }
 
-interface ChannelMeta {
-  id: PaymentChannel;
-  label: string;
-  sublabel: string;
-  badgeText: string;
-  accentBg: string;
-  accentBorder: string;
-  accentSoft: string;
-  dotColor: string;
-  pinLabel: string;
-  pinPlaceholder: string;
-  pinHint: string;
-  pinMaxLength?: number;
+interface PublicCheckoutMethods {
+  sslcommerz: {
+    enabled: boolean;
+    mode: 'live' | 'sandbox-api' | 'not_configured';
+  };
+  bkash: {
+    enabled: boolean;
+    mode: 'live' | 'sandbox-api' | 'not_configured';
+  };
+  manual: {
+    enabled: boolean;
+    channels: {
+      BKASH: string;
+      NAGAD: string;
+      ROCKET: string;
+    };
+  };
 }
 
-const BD_BANKS = [
-  'Dutch-Bangla Bank (DBBL)',
-  'Islami Bank Bangladesh',
-  'BRAC Bank',
-  'The City Bank',
-  'Eastern Bank (EBL)',
-  'Prime Bank',
-  'Pubali Bank',
-  'Sonali Bank',
-  'Mutual Trust Bank (MTB)',
-  'Bank Asia',
-];
+interface SubmittedManualOrder {
+  id: string;
+  courseTitle: string;
+  amount: number;
+  gateway: ManualWalletChannel;
+  gatewayTransactionId: string;
+  senderNumber: string;
+  recipientNumber: string;
+}
 
-const PAYMENT_CHANNELS: ChannelMeta[] = [
+const WALLET_META: Record<
+  ManualWalletChannel,
   {
-    id: 'BKASH',
-    label: 'বিকাশ (bKash)',
-    sublabel: 'বিকাশ নম্বর, ৬-সংখ্যার ভেরিফিকেশন কোড ও ৫-সংখ্যার পিন যাচাই',
-    badgeText: 'bKash Wallet',
+    label: string;
+    shortLabel: string;
+    accentBg: string;
+    accentBorder: string;
+    accentSoft: string;
+    textAccent: string;
+  }
+> = {
+  BKASH: {
+    label: 'বিকাশ (bKash Personal)',
+    shortLabel: 'bKash',
     accentBg: 'bg-[#E2136E] hover:bg-[#c80f60]',
     accentBorder: 'border-[#E2136E]',
-    accentSoft: 'bg-pink-50/50 dark:bg-pink-950/25',
-    dotColor: 'bg-[#E2136E]',
-    pinLabel: 'বিকাশ পিন (bKash 5-Digit PIN)',
-    pinPlaceholder: '•••••',
-    pinHint: 'আপনার বিকাশ অ্যাকাউন্টের ৫-সংখ্যার গোপন পিন দিন',
-    pinMaxLength: 5,
+    accentSoft: 'bg-pink-50/70 dark:bg-pink-950/30',
+    textAccent: 'text-[#E2136E]',
   },
-  {
-    id: 'NAGAD',
-    label: 'নগদ (Nagad)',
-    sublabel: 'নগদ নম্বর, ৬-সংখ্যার ভেরিফিকেশন কোড ও ৪-সংখ্যার পিন যাচাই',
-    badgeText: 'Nagad Wallet',
+  NAGAD: {
+    label: 'নগদ (Nagad Personal)',
+    shortLabel: 'Nagad',
     accentBg: 'bg-[#F26522] hover:bg-[#d95417]',
     accentBorder: 'border-[#F26522]',
-    accentSoft: 'bg-orange-50/50 dark:bg-orange-950/25',
-    dotColor: 'bg-[#F26522]',
-    pinLabel: 'নগদ পিন (Nagad 4-Digit PIN)',
-    pinPlaceholder: '••••',
-    pinHint: 'আপনার নগদ অ্যাকাউন্টের ৪-সংখ্যার গোপন পিন দিন',
-    pinMaxLength: 4,
+    accentSoft: 'bg-orange-50/70 dark:bg-orange-950/30',
+    textAccent: 'text-[#F26522]',
   },
-  {
-    id: 'ATM_CARD',
-    label: 'ATM / ডেবিট / ক্রেডিট কার্ড',
-    sublabel: 'Visa, Mastercard, NexusPay — OTP কোড ও ATM/3DS পাসওয়ার্ড যাচাই',
-    badgeText: 'ATM / Card',
-    accentBg: 'bg-blue-600 hover:bg-blue-700',
-    accentBorder: 'border-blue-600',
-    accentSoft: 'bg-blue-50/50 dark:bg-blue-950/25',
-    dotColor: 'bg-blue-600',
-    pinLabel: 'ATM PIN / 3D-Secure কার্ড পাসওয়ার্ড',
-    pinPlaceholder: '••••',
-    pinHint: 'কার্ডের ৪-সংখ্যার ATM পিন বা ব্যাংক প্রদত্ত 3DS পাসওয়ার্ড দিন',
+  ROCKET: {
+    label: 'রকেট (Rocket Personal)',
+    shortLabel: 'Rocket',
+    accentBg: 'bg-[#8C3494] hover:bg-[#73277a]',
+    accentBorder: 'border-[#8C3494]',
+    accentSoft: 'bg-purple-50/70 dark:bg-purple-950/30',
+    textAccent: 'text-[#8C3494]',
   },
-  {
-    id: 'BANK',
-    label: 'ব্যাংক ট্রান্সফার (Bank)',
-    sublabel: 'অনলাইন ব্যাংকিং / NPSB — OTP কোড ও ব্যাংকিং পাসওয়ার্ড / T-PIN যাচাই',
-    badgeText: 'Bank Transfer',
-    accentBg: 'bg-slate-900 dark:bg-emerald-600 hover:bg-slate-800 dark:hover:bg-emerald-700',
-    accentBorder: 'border-slate-900 dark:border-emerald-500',
-    accentSoft: 'bg-slate-100/80 dark:bg-slate-800/60',
-    dotColor: 'bg-slate-900 dark:bg-emerald-500',
-    pinLabel: 'অনলাইন ব্যাংকিং পাসওয়ার্ড / T-PIN',
-    pinPlaceholder: 'আপনার ব্যাংকিং পাসওয়ার্ড বা T-PIN',
-    pinHint: 'আপনার ইন্টারনেট ব্যাংকিং পাসওয়ার্ড বা ট্রানজেকশন পিন দিন',
-  },
-];
+};
 
 function parsePriceBdt(rawPrice: string | number): number {
   if (typeof rawPrice === 'number') return Math.max(0, rawPrice);
@@ -130,17 +107,6 @@ function parsePriceBdt(rawPrice: string | number): number {
   return parseInt(normalized.replace(/[^0-9]/g, ''), 10) || 0;
 }
 
-function formatCardDisplay(raw: string): string {
-  const digits = raw.replace(/\D/g, '').slice(0, 19);
-  return digits.replace(/(.{4})/g, '$1 ').trim();
-}
-
-function formatExpiryDisplay(raw: string): string {
-  const digits = raw.replace(/\D/g, '').slice(0, 4);
-  if (digits.length <= 2) return digits;
-  return `${digits.slice(0, 2)}/${digits.slice(2)}`;
-}
-
 export default function CheckoutCard({
   course,
   onAlreadyEnrolled,
@@ -149,33 +115,20 @@ export default function CheckoutCard({
   const { user } = useAuth();
   const originalPrice = useMemo(() => parsePriceBdt(course.price), [course.price]);
 
-  const [channel, setChannel] = useState<PaymentChannel>('BKASH');
-  const [step, setStep] = useState<'SELECT' | 'ACCOUNT' | 'VERIFY'>('SELECT');
+  const [methods, setMethods] = useState<PublicCheckoutMethods | null>(null);
+  const [loadingMethods, setLoadingMethods] = useState(true);
+  const [activeMode, setActiveMode] = useState<'SSLCOMMERZ' | 'BKASH_PGW' | 'MANUAL'>('SSLCOMMERZ');
 
-  // Channel account inputs
-  const [walletAccount, setWalletAccount] = useState('');
-  const [cardNumber, setCardNumber] = useState('');
-  const [cardExpiry, setCardExpiry] = useState('');
-  const [cardCvc, setCardCvc] = useState('');
-  const [cardHolderName, setCardHolderName] = useState('');
-  const [bankName, setBankName] = useState(BD_BANKS[0]);
-  const [bankAccountNumber, setBankAccountNumber] = useState('');
-  const [bankHolderName, setBankHolderName] = useState('');
-
-  // Challenge & OTP / PIN state
-  const [challengeId, setChallengeId] = useState('');
-  const [maskedTarget, setMaskedTarget] = useState('');
-  const [deliveredVia, setDeliveredVia] = useState<'SMS_GATEWAY' | 'SMTP' | 'PREVIEW_FALLBACK' | null>(null);
-  const [previewOtpCode, setPreviewOtpCode] = useState<string | null>(null);
-  const [remainingSec, setRemainingSec] = useState(300);
-  const [verificationCode, setVerificationCode] = useState('');
-  const [pinOrPassword, setPinOrPassword] = useState('');
-  const [showPin, setShowPin] = useState(false);
-  const [resendingCode, setResendingCode] = useState(false);
+  // Manual Send Money + TrxID state
+  const [manualChannel, setManualChannel] = useState<ManualWalletChannel>('BKASH');
+  const [senderNumber, setSenderNumber] = useState('');
+  const [transactionId, setTransactionId] = useState('');
+  const [copiedRecipient, setCopiedRecipient] = useState(false);
+  const [submittedOrder, setSubmittedOrder] = useState<SubmittedManualOrder | null>(null);
 
   // Promo state
   const [promoInput, setPromoInput] = useState('');
-  const [appliedPromo, setAppliedPromo] = useState<string>('');
+  const [appliedPromo, setAppliedPromo] = useState('');
   const [discountAmount, setDiscountAmount] = useState(0);
   const [promoFeedback, setPromoFeedback] = useState<{
     type: 'success' | 'error';
@@ -198,41 +151,68 @@ export default function CheckoutCard({
 
   useEffect(() => {
     let active = true;
-    fetch(`/api/payments/coupons?courseId=${encodeURIComponent(course.id)}`, {
-      cache: 'no-store',
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!active || !data) return;
-        setCouponsEnabled(data.couponsEnabled !== false);
-        setAvailableCoupons(Array.isArray(data.coupons) ? data.coupons : []);
+    setLoadingMethods(true);
+
+    Promise.all([
+      fetch(`/api/payments/coupons?courseId=${encodeURIComponent(course.id)}`, {
+        cache: 'no-store',
       })
-      .catch(() => {});
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null),
+      fetch('/api/payments/gateway-methods', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null),
+    ]).then(([couponsData, gatewayData]) => {
+      if (!active) return;
+
+      if (couponsData) {
+        setCouponsEnabled(couponsData.couponsEnabled !== false);
+        setAvailableCoupons(Array.isArray(couponsData.coupons) ? couponsData.coupons : []);
+      }
+
+      if (gatewayData) {
+        setMethods(gatewayData);
+        const channels: ManualWalletChannel[] = (['BKASH', 'NAGAD', 'ROCKET'] as const).filter(
+          (ch) => Boolean(gatewayData.manual?.channels?.[ch])
+        );
+        if (channels.length > 0) {
+          setManualChannel(channels[0]);
+        }
+
+        if (gatewayData.sslcommerz?.enabled) {
+          setActiveMode('SSLCOMMERZ');
+        } else if (gatewayData.bkash?.enabled) {
+          setActiveMode('BKASH_PGW');
+        } else if (gatewayData.manual?.enabled) {
+          setActiveMode('MANUAL');
+        } else {
+          setActiveMode('SSLCOMMERZ');
+        }
+      }
+      setLoadingMethods(false);
+    });
+
     return () => {
       active = false;
     };
   }, [course.id]);
 
-  // Countdown timer during VERIFY step
   useEffect(() => {
-    if (step !== 'VERIFY' || remainingSec <= 0) return;
-    const timer = setInterval(() => {
-      setRemainingSec((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [step, remainingSec]);
+    if (!senderNumber && user?.user_metadata?.mobile) {
+      setSenderNumber(String(user.user_metadata.mobile));
+    }
+  }, [user, senderNumber]);
 
   const payableAmount = Math.max(0, originalPrice - discountAmount);
-  const activeChannel =
-    PAYMENT_CHANNELS.find((c) => c.id === channel) || PAYMENT_CHANNELS[0];
 
-  const clearSensitiveInputs = () => {
-    setCardNumber('');
-    setCardCvc('');
-    setPinOrPassword('');
-    setVerificationCode('');
-    setPreviewOtpCode(null);
-  };
+  const configuredManualChannels = useMemo((): ManualWalletChannel[] => {
+    if (!methods?.manual?.channels) return [];
+    return (['BKASH', 'NAGAD', 'ROCKET'] as const).filter((ch) =>
+      Boolean(methods.manual.channels[ch])
+    );
+  }, [methods]);
+
+  const activeRecipientNumber = methods?.manual?.channels?.[manualChannel] || '';
 
   const syncLocalEnrollment = (courseId: string, courseTitle: string, price: string | number) => {
     if (!user) return;
@@ -331,14 +311,33 @@ export default function CheckoutCard({
     setErrorMsg(null);
 
     try {
+      // If 100% coupon dropped a paid course to ৳0, verify coupon via sslcommerz/init
+      if (originalPrice > 0 && appliedPromo) {
+        const res = await fetch('/api/payments/sslcommerz/init', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId: user.id,
+            courseId: course.id,
+            promoCode: appliedPromo,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || 'অ্যাক্সেস চালু করা যায়নি।');
+        }
+        if (data.GatewayPageURL) {
+          window.location.assign(data.GatewayPageURL);
+          return;
+        }
+      }
+
       const res = await fetch('/api/payments/enroll-activate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId: user.id,
           courseId: course.id,
-          courseTitle: course.title,
-          priceBdt: 0,
           mode: 'FREE',
         }),
       });
@@ -360,8 +359,7 @@ export default function CheckoutCard({
     }
   };
 
-  const handleInitiateChallenge = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSslCommerzPay = async () => {
     if (!user) {
       setErrorMsg('পেমেন্ট করার আগে অনুগ্রহ করে লগইন করুন (Login Required)।');
       return;
@@ -371,28 +369,21 @@ export default function CheckoutCard({
     setErrorMsg(null);
 
     try {
-      const res = await fetch('/api/payments/gateway/initiate-challenge', {
+      const res = await fetch('/api/payments/sslcommerz/init', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId: user.id,
           courseId: course.id,
-          channel,
           promoCode: appliedPromo || undefined,
-          notifyEmail: user.email,
-          accountNumber: channel === 'BANK' ? bankAccountNumber : walletAccount,
-          cardNumber: channel === 'ATM_CARD' ? cardNumber : undefined,
-          cardExpiry: channel === 'ATM_CARD' ? cardExpiry : undefined,
-          cardCvc: channel === 'ATM_CARD' ? cardCvc : undefined,
-          cardHolderName: channel === 'ATM_CARD' ? cardHolderName : undefined,
-          bankName: channel === 'BANK' ? bankName : undefined,
-          accountHolderName: channel === 'BANK' ? bankHolderName : undefined,
-          fallbackTitle: course.title,
-          fallbackPriceBdt: originalPrice,
+          customerName: user.user_metadata?.full_name || 'Student',
+          customerEmail: user.email || 'student@uop.edu',
+          customerPhone: user.user_metadata?.mobile || '01700000000',
         }),
       });
 
       const data = await res.json().catch(() => ({}));
+
       if (res.status === 409 && data.alreadyEnrolled) {
         if (onAlreadyEnrolled) {
           onAlreadyEnrolled(data.courseSlug || course.slug || course.id);
@@ -402,57 +393,20 @@ export default function CheckoutCard({
         return;
       }
 
-      if (!res.ok || !data.ok) {
-        throw new Error(data.error || 'ভেরিফিকেশন কোড পাঠানো যায়নি।');
+      if (!res.ok || !data.GatewayPageURL) {
+        throw new Error(data.error || 'SSLCommerz পেমেন্ট সেশন তৈরি করা যায়নি।');
       }
 
-      setChallengeId(data.challengeId);
-      setMaskedTarget(data.maskedTarget || '');
-      setDeliveredVia(data.deliveredVia || 'PREVIEW_FALLBACK');
-      setPreviewOtpCode(data.previewCode || null);
-      setRemainingSec(Number(data.expiresInSeconds) || 300);
-      setVerificationCode('');
-      setPinOrPassword('');
-      setStep('VERIFY');
+      window.location.assign(data.GatewayPageURL);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'ভেরিফিকেশন কোড পাঠাতে সমস্যা হয়েছে।');
-    } finally {
+      setErrorMsg(err?.message || 'SSLCommerz পেমেন্ট শুরু করা যায়নি।');
       setSubmitting(false);
     }
   };
 
-  const handleResendCode = async () => {
-    if (!challengeId || resendingCode) return;
-    setResendingCode(true);
-    setErrorMsg(null);
-
-    try {
-      const res = await fetch('/api/payments/gateway/resend-code', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          challengeId,
-          courseTitle: course.title,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) {
-        throw new Error(data.error || 'নতুন কোড পাঠানো যায়নি।');
-      }
-      setDeliveredVia(data.deliveredVia || 'PREVIEW_FALLBACK');
-      setPreviewOtpCode(data.previewCode || null);
-      setRemainingSec(Number(data.expiresInSeconds) || 300);
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'নতুন কোড পাঠানো যায়নি।');
-    } finally {
-      setResendingCode(false);
-    }
-  };
-
-  const handleConfirmVerifiedPayment = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleBkashPgwPay = async () => {
     if (!user) {
-      setErrorMsg('পেমেন্ট করার আগে অনুগ্রহ করে লগইন করুন।');
+      setErrorMsg('পেমেন্ট করার আগে অনুগ্রহ করে লগইন করুন (Login Required)।');
       return;
     }
 
@@ -460,24 +414,20 @@ export default function CheckoutCard({
     setErrorMsg(null);
 
     try {
-      const res = await fetch('/api/payments/gateway/confirm-payment', {
+      const res = await fetch('/api/payments/bkash/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          challengeId,
           userId: user.id,
           courseId: course.id,
-          verificationCode: verificationCode.trim(),
-          pinOrPassword,
-          fallbackTitle: course.title,
-          fallbackPriceBdt: originalPrice,
+          promoCode: appliedPromo || undefined,
+          payerReference: user.user_metadata?.mobile || user.id,
         }),
       });
 
       const data = await res.json().catch(() => ({}));
 
       if (res.status === 409 && data.alreadyEnrolled) {
-        clearSensitiveInputs();
         if (onAlreadyEnrolled) {
           onAlreadyEnrolled(data.courseSlug || course.slug || course.id);
           return;
@@ -486,36 +436,151 @@ export default function CheckoutCard({
         return;
       }
 
-      if (!res.ok) {
-        throw new Error(data.error || 'পেমেন্ট যাচাই সম্পন্ন করা যায়নি।');
+      if (!res.ok || !data.bkashURL) {
+        throw new Error(data.error || 'bKash পেমেন্ট সেশন তৈরি করা যায়নি।');
       }
 
-      clearSensitiveInputs();
-      syncLocalEnrollment(course.id, course.title, payableAmount);
-      const slug = data.courseSlug || course.slug || course.id;
-      if (onEnrolledSuccess) {
-        onEnrolledSuccess(slug);
-      } else {
-        window.location.assign(`/dashboard/courses/${slug}`);
-      }
+      window.location.assign(data.bkashURL);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'পেমেন্ট সম্পন্ন করতে সমস্যা হয়েছে।');
+      setErrorMsg(err?.message || 'bKash পেমেন্ট শুরু করা যায়নি।');
       setSubmitting(false);
     }
   };
 
-  const renderChannelIcon = (id: PaymentChannel) => {
-    if (id === 'BKASH') return <Smartphone className="w-5 h-5" />;
-    if (id === 'NAGAD') return <Wallet className="w-5 h-5" />;
-    if (id === 'ATM_CARD') return <CreditCard className="w-5 h-5" />;
-    return <Landmark className="w-5 h-5" />;
+  const handleManualSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) {
+      setErrorMsg('পেমেন্ট তথ্য জমা দেওয়ার আগে অনুগ্রহ করে লগইন করুন।');
+      return;
+    }
+
+    setSubmitting(true);
+    setErrorMsg(null);
+
+    try {
+      const res = await fetch('/api/payments/manual/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: user.id,
+          courseId: course.id,
+          channel: manualChannel,
+          senderNumber: senderNumber.trim(),
+          transactionId: transactionId.trim().toUpperCase(),
+          promoCode: appliedPromo || undefined,
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+
+      if (res.status === 409 && data.alreadyEnrolled) {
+        if (onAlreadyEnrolled) {
+          onAlreadyEnrolled(data.courseSlug || course.slug || course.id);
+          return;
+        }
+        window.location.assign(`/dashboard/courses/${data.courseSlug || course.id}`);
+        return;
+      }
+
+      if (!res.ok || !data.submitted) {
+        throw new Error(data.error || 'পেমেন্ট তথ্য জমা দেওয়া যায়নি।');
+      }
+
+      setSubmittedOrder({
+        id: data.order?.id || '',
+        courseTitle: course.title,
+        amount: data.order?.amount ?? payableAmount,
+        gateway: manualChannel,
+        gatewayTransactionId: data.order?.gatewayTransactionId || transactionId.trim().toUpperCase(),
+        senderNumber: senderNumber.trim(),
+        recipientNumber: activeRecipientNumber,
+      });
+      setTransactionId('');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'পেমেন্ট তথ্য জমা দিতে সমস্যা হয়েছে।');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const formatClock = (secs: number) => {
-    const mins = Math.floor(secs / 60);
-    const rem = secs % 60;
-    return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  const handleCopyNumber = async () => {
+    if (!activeRecipientNumber) return;
+    try {
+      await navigator.clipboard.writeText(activeRecipientNumber);
+      setCopiedRecipient(true);
+      setTimeout(() => setCopiedRecipient(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
   };
+
+  if (submittedOrder) {
+    return (
+      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+        <div className="bg-amber-600 text-white px-6 py-5 flex items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-widest text-amber-100">
+              Pending Admin Verification
+            </p>
+            <h3 className="text-lg font-extrabold mt-0.5">
+              পেমেন্ট তথ্য জমা হয়েছে (যাচাইয়ের অপেক্ষায়)
+            </h3>
+          </div>
+          <Clock className="w-7 h-7 text-amber-100 shrink-0" />
+        </div>
+
+        <div className="p-6 space-y-5">
+          <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs sm:text-sm font-semibold text-amber-900 dark:text-amber-200 leading-relaxed">
+            আপনার <strong>{WALLET_META[submittedOrder.gateway].shortLabel}</strong> Send Money তথ্য ও
+            Transaction ID যাচাইয়ের জন্য পাঠানো হয়েছে। অ্যাডমিন টাকা প্রাপ্তি নিশ্চিত করে অ্যাপ্রুভ
+            করলেই আপনার কোর্স অ্যাক্সেস ও প্রাইভেট গ্রুপ OTP চালু হবে।
+          </div>
+
+          <div className="bg-slate-50 dark:bg-slate-800/70 rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-2.5 text-sm">
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500 dark:text-slate-400">অর্ডার আইডি</span>
+              <span className="font-mono font-bold text-slate-900 dark:text-white">
+                {submittedOrder.id}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500 dark:text-slate-400">কোর্স</span>
+              <span className="font-bold text-slate-900 dark:text-white text-right">
+                {submittedOrder.courseTitle}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500 dark:text-slate-400">প্রেরক নম্বর</span>
+              <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                {submittedOrder.senderNumber}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-500 dark:text-slate-400">Transaction ID</span>
+              <span className="font-mono font-extrabold text-blue-600 dark:text-blue-400">
+                {submittedOrder.gatewayTransactionId}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+              <span className="font-bold text-slate-700 dark:text-slate-300">পরিশোধিত টাকা</span>
+              <span className="font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
+                ৳{submittedOrder.amount.toLocaleString('en-US')}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => window.location.assign(`/payment/success?orderId=${encodeURIComponent(submittedOrder.id)}`)}
+            className="w-full py-3.5 px-5 rounded-2xl bg-slate-900 dark:bg-blue-600 hover:opacity-95 text-white font-bold text-sm flex items-center justify-center gap-2 transition-all"
+          >
+            <span>অর্ডার স্ট্যাটাস দেখুন</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
@@ -523,19 +588,15 @@ export default function CheckoutCard({
       <div className="bg-slate-900 dark:bg-slate-950 text-white px-6 py-5 flex items-center justify-between border-b border-slate-800 gap-3">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-widest text-blue-400">
-            Verified Payment Gateway
+            Verified Payment Checkout
           </p>
           <h3 className="text-lg font-extrabold mt-0.5 leading-snug">
-            {step === 'SELECT'
-              ? 'কোর্স পেমেন্ট চেকআউট'
-              : step === 'ACCOUNT'
-              ? `${activeChannel.badgeText} — অ্যাকাউন্ট তথ্য`
-              : `${activeChannel.badgeText} — OTP ও পিন যাচাই`}
+            কোর্স পেমেন্ট গেটওয়ে
           </h3>
         </div>
         <div className="flex items-center gap-1.5 bg-white/10 px-3 py-1.5 rounded-lg text-[11px] font-bold shrink-0 whitespace-nowrap">
-          <Lock className="w-3.5 h-3.5 text-emerald-400" />
-          OTP + PIN Secured
+          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+          100% Verified
         </div>
       </div>
 
@@ -586,502 +647,251 @@ export default function CheckoutCard({
           </div>
         </div>
 
-        {step === 'SELECT' && (
-          <>
-            {/* Coupon Input */}
-            {originalPrice > 0 && couponsEnabled && (
-              <div className="space-y-2">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                  <Tag className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                  কুপন / প্রোমো কোড (Coupon Code)
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={promoInput}
-                    onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
-                    placeholder="কুপন কোড লিখুন"
-                    className="flex-1 px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-sm font-bold uppercase tracking-wider focus:bg-white dark:focus:bg-slate-900 focus:border-blue-600 outline-none"
-                  />
-                  <button
-                    type="button"
-                    disabled={validatingPromo}
-                    onClick={() => handleApplyPromo()}
-                    className="px-5 py-2.5 bg-slate-900 dark:bg-blue-600 text-white rounded-xl text-xs font-bold uppercase tracking-wider hover:bg-slate-800 dark:hover:bg-blue-500 transition-colors disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                  >
-                    {validatingPromo ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Apply'}
-                  </button>
-                </div>
-
-                {availableCoupons.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                      সক্রিয় কুপন:
-                    </span>
-                    {availableCoupons.map((cpn) => (
-                      <button
-                        key={cpn.id || cpn.code}
-                        type="button"
-                        onClick={() => {
-                          setPromoInput(cpn.code);
-                          handleApplyPromo(cpn.code);
-                        }}
-                        className="text-[11px] font-bold px-2.5 py-1 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200/60 dark:border-blue-800/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors tabular-nums"
-                      >
-                        {cpn.code} ·{' '}
-                        {cpn.discountType === 'PERCENT'
-                          ? `${cpn.discountValue}% OFF`
-                          : `৳${cpn.discountValue} OFF`}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {promoFeedback && (
-                  <p
-                    className={`text-xs font-semibold flex items-center gap-1.5 pt-1 ${
-                      promoFeedback.type === 'success'
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : 'text-red-600 dark:text-red-400'
-                    }`}
-                  >
-                    {promoFeedback.type === 'success' ? (
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    ) : (
-                      <AlertCircle className="w-4 h-4 shrink-0" />
-                    )}
-                    {promoFeedback.message}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Payment Channel Selector */}
-            {payableAmount > 0 && (
-              <div className="space-y-2.5">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
-                  পেমেন্ট মাধ্যম নির্বাচন করুন (Select Payment Method)
-                </label>
-
-                <div className="grid grid-cols-1 gap-2">
-                  {PAYMENT_CHANNELS.map((ch) => {
-                    const selected = channel === ch.id;
-                    return (
-                      <button
-                        key={ch.id}
-                        type="button"
-                        onClick={() => setChannel(ch.id)}
-                        className={`w-full text-left p-3.5 rounded-2xl border-2 transition-all flex items-center justify-between gap-3 ${
-                          selected
-                            ? `${ch.accentBorder} ${ch.accentSoft} shadow-sm`
-                            : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-900'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div
-                            className={`w-10 h-10 rounded-xl ${ch.accentBg} text-white flex items-center justify-center shrink-0`}
-                          >
-                            {renderChannelIcon(ch.id)}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="font-extrabold text-slate-900 dark:text-white text-sm">
-                              {ch.label}
-                            </div>
-                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                              {ch.sublabel}
-                            </p>
-                          </div>
-                        </div>
-                        <div
-                          className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                            selected ? ch.accentBorder : 'border-slate-300 dark:border-slate-600'
-                          }`}
-                        >
-                          {selected && <div className={`w-2.5 h-2.5 rounded-full ${ch.dotColor}`} />}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {errorMsg && (
-              <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-semibold flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{errorMsg}</span>
-              </div>
-            )}
-
-            {payableAmount <= 0 ? (
+        {/* Coupon Input */}
+        {originalPrice > 0 && couponsEnabled && (
+          <div className="space-y-2">
+            <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+              <Tag className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              কুপন / প্রোমো কোড (Coupon Code)
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={promoInput}
+                onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                placeholder="কুপন কোড লিখুন"
+                className="flex-1 px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-sm font-bold uppercase tracking-wider focus:bg-white dark:focus:bg-slate-900 focus:border-blue-600 outline-none"
+              />
               <button
                 type="button"
-                disabled={submitting}
-                onClick={handleFreeEnroll}
-                className="w-full py-4 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm tracking-wide flex items-center justify-center gap-2.5 shadow-lg transition-all disabled:opacity-60"
+                disabled={validatingPromo}
+                onClick={() => handleApplyPromo()}
+                className="px-5 py-2.5 bg-slate-900 dark:bg-blue-600 text-white rounded-xl text-xs font-bold uppercase tracking-wider hover:bg-slate-800 dark:hover:bg-blue-500 transition-colors disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
-                {submitting ? (
-                  <>
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                    <span>অ্যাক্সেস চালু হচ্ছে...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>ফ্রি এনরোল করুন (Unlock Now)</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </>
-                )}
+                {validatingPromo ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Apply'}
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  if (!user) {
-                    setErrorMsg('পেমেন্ট করার আগে অনুগ্রহ করে লগইন করুন (Login Required)।');
-                    return;
-                  }
-                  if ((channel === 'BKASH' || channel === 'NAGAD') && !walletAccount && user.user_metadata?.mobile) {
-                    setWalletAccount(String(user.user_metadata.mobile));
-                  }
-                  if (channel === 'ATM_CARD' && !cardHolderName && user.user_metadata?.full_name) {
-                    setCardHolderName(String(user.user_metadata.full_name));
-                  }
-                  if (channel === 'BANK' && !bankHolderName && user.user_metadata?.full_name) {
-                    setBankHolderName(String(user.user_metadata.full_name));
-                  }
-                  setErrorMsg(null);
-                  setStep('ACCOUNT');
-                }}
-                className={`w-full py-4 px-6 rounded-2xl text-white font-black text-sm tracking-wide flex items-center justify-center gap-2.5 shadow-lg transition-all ${activeChannel.accentBg}`}
-              >
-                <span>
-                  {activeChannel.badgeText} পেমেন্ট শুরু করুন (৳{payableAmount.toLocaleString('en-US')})
-                </span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            )}
-          </>
-        )}
-
-        {step === 'ACCOUNT' && (
-          <form onSubmit={handleInitiateChallenge} className="space-y-4">
-            <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <div
-                    className={`w-9 h-9 rounded-xl ${activeChannel.accentBg} text-white flex items-center justify-center shrink-0`}
-                  >
-                    {renderChannelIcon(activeChannel.id)}
-                  </div>
-                  <div>
-                    <p className="text-sm font-extrabold text-slate-900 dark:text-white">
-                      {activeChannel.label}
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      ধাপ ১/২: অ্যাকাউন্ট নম্বর ও তথ্য দিন
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStep('SELECT');
-                    setErrorMsg(null);
-                  }}
-                  className="text-xs font-bold text-blue-600 dark:text-blue-400 flex items-center gap-1 whitespace-nowrap shrink-0"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" /> পরিবর্তন
-                </button>
-              </div>
-
-              {(channel === 'BKASH' || channel === 'NAGAD') && (
-                <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-700">
-                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
-                    আপনার {channel === 'BKASH' ? 'বিকাশ (bKash)' : 'নগদ (Nagad)'} অ্যাকাউন্ট নম্বর <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="tel"
-                    required
-                    value={walletAccount}
-                    onChange={(e) => setWalletAccount(e.target.value)}
-                    placeholder="01XXXXXXXXX"
-                    className="w-full px-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-sm font-bold tabular-nums outline-none focus:border-blue-600"
-                  />
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    পরবর্তী ধাপে ৬-সংখ্যার ভেরিফিকেশন কোড ও আপনার {channel === 'BKASH' ? '৫-সংখ্যার বিকাশ পিন' : '৪-সংখ্যার নগদ পিন'} লাগবে।
-                  </p>
-                </div>
-              )}
-
-              {channel === 'ATM_CARD' && (
-                <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-700">
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
-                      কার্ড নম্বর (Card Number) <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      inputMode="numeric"
-                      autoComplete="off"
-                      value={cardNumber}
-                      onChange={(e) => setCardNumber(formatCardDisplay(e.target.value))}
-                      placeholder="4532 XXXX XXXX 1234"
-                      className="w-full px-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-sm font-mono font-bold tabular-nums outline-none focus:border-blue-600"
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
-                        মেয়াদ (MM/YY) <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        inputMode="numeric"
-                        autoComplete="off"
-                        maxLength={5}
-                        value={cardExpiry}
-                        onChange={(e) => setCardExpiry(formatExpiryDisplay(e.target.value))}
-                        placeholder="MM/YY"
-                        className="w-full px-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-sm font-mono font-bold tabular-nums outline-none focus:border-blue-600"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
-                        CVC / CVV <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="password"
-                        required
-                        inputMode="numeric"
-                        autoComplete="off"
-                        maxLength={4}
-                        value={cardCvc}
-                        onChange={(e) => setCardCvc(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                        placeholder="•••"
-                        className="w-full px-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-sm font-mono font-bold tabular-nums outline-none focus:border-blue-600"
-                      />
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
-                      কার্ড হোল্ডারের নাম <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={cardHolderName}
-                      onChange={(e) => setCardHolderName(e.target.value)}
-                      placeholder="Card Holder Name"
-                      className="w-full px-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-sm font-semibold outline-none focus:border-blue-600"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {channel === 'BANK' && (
-                <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-700">
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
-                      ব্যাংক নির্বাচন করুন <span className="text-red-500">*</span>
-                    </label>
-                    <select
-                      value={bankName}
-                      onChange={(e) => setBankName(e.target.value)}
-                      className="w-full px-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-sm font-semibold outline-none focus:border-blue-600"
-                    >
-                      {BD_BANKS.map((b) => (
-                        <option key={b} value={b}>
-                          {b}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
-                      ব্যাংক অ্যাকাউন্ট নম্বর / অনলাইন ইউজার আইডি <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={bankAccountNumber}
-                      onChange={(e) => setBankAccountNumber(e.target.value)}
-                      placeholder="e.g. 1051070012345"
-                      className="w-full px-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-sm font-mono font-bold outline-none focus:border-blue-600"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
-                      অ্যাকাউন্ট হোল্ডারের নাম <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={bankHolderName}
-                      onChange={(e) => setBankHolderName(e.target.value)}
-                      placeholder="Account Holder Name"
-                      className="w-full px-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-sm font-semibold outline-none focus:border-blue-600"
-                    />
-                  </div>
-                </div>
-              )}
             </div>
 
+            {availableCoupons.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                  সক্রিয় কুপন:
+                </span>
+                {availableCoupons.map((cpn) => (
+                  <button
+                    key={cpn.id || cpn.code}
+                    type="button"
+                    onClick={() => {
+                      setPromoInput(cpn.code);
+                      handleApplyPromo(cpn.code);
+                    }}
+                    className="text-[11px] font-bold px-2.5 py-1 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200/60 dark:border-blue-800/60 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors tabular-nums"
+                  >
+                    {cpn.code} ·{' '}
+                    {cpn.discountType === 'PERCENT'
+                      ? `${cpn.discountValue}% OFF`
+                      : `৳${cpn.discountValue} OFF`}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {promoFeedback && (
+              <p
+                className={`text-xs font-semibold flex items-center gap-1.5 pt-1 ${
+                  promoFeedback.type === 'success'
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-red-600 dark:text-red-400'
+                }`}
+              >
+                {promoFeedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                )}
+                {promoFeedback.message}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Free Course Action OR Paid Checkout Options */}
+        {payableAmount <= 0 ? (
+          <>
             {errorMsg && (
               <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-semibold flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0" />
                 <span>{errorMsg}</span>
               </div>
             )}
-
             <button
-              type="submit"
+              type="button"
               disabled={submitting}
-              className={`w-full py-4 px-6 rounded-2xl text-white font-black text-sm tracking-wide flex items-center justify-center gap-2.5 shadow-lg transition-all disabled:opacity-60 ${activeChannel.accentBg}`}
+              onClick={handleFreeEnroll}
+              className="w-full py-4 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm tracking-wide flex items-center justify-center gap-2.5 shadow-lg transition-all disabled:opacity-60"
             >
               {submitting ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin" />
-                  <span>ভেরিফিকেশন কোড পাঠানো হচ্ছে...</span>
+                  <span>অ্যাক্সেস চালু হচ্ছে...</span>
                 </>
               ) : (
                 <>
-                  <span>ভেরিফিকেশন কোড পাঠান (Send Code)</span>
+                  <span>ফ্রি এনরোল করুন (Unlock Now)</span>
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
             </button>
-          </form>
-        )}
+          </>
+        ) : loadingMethods ? (
+          <div className="py-10 text-center space-y-2 text-slate-500 dark:text-slate-400">
+            <Loader2 className="w-7 h-7 animate-spin mx-auto text-blue-600" />
+            <p className="text-xs font-semibold">পেমেন্ট গেটওয়ে অপশন লোড হচ্ছে...</p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {/* Gateway Method Selector Tabs */}
+            <div className="space-y-2">
+              <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
+                পেমেন্ট মাধ্যম নির্বাচন করুন (Select Payment Method)
+              </label>
 
-        {step === 'VERIFY' && (
-          <form onSubmit={handleConfirmVerifiedPayment} className="space-y-4">
-            <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div
-                    className={`w-9 h-9 rounded-xl ${activeChannel.accentBg} text-white flex items-center justify-center shrink-0`}
-                  >
-                    {renderChannelIcon(activeChannel.id)}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                      {maskedTarget || activeChannel.label}
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                      ধাপ ২/২: ভেরিফিকেশন কোড ও পিন যাচাই ({formatClock(remainingSec)})
-                    </p>
-                  </div>
-                </div>
+              <div className="grid grid-cols-1 gap-2">
+                {/* 1. SSLCommerz Official Multi-Channel Gateway */}
                 <button
                   type="button"
                   onClick={() => {
-                    setStep('ACCOUNT');
+                    setActiveMode('SSLCOMMERZ');
                     setErrorMsg(null);
                   }}
-                  className="text-xs font-bold text-blue-600 dark:text-blue-400 flex items-center gap-1 whitespace-nowrap shrink-0"
+                  className={`w-full text-left p-3.5 rounded-2xl border-2 transition-all flex items-center justify-between gap-3 ${
+                    activeMode === 'SSLCOMMERZ'
+                      ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/30 shadow-sm'
+                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-900'
+                  }`}
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" /> পেছনে
-                </button>
-              </div>
-
-              {/* Delivery Status / Preview Verification Code */}
-              <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800/80 space-y-2">
-                <p className="text-xs font-semibold text-blue-800 dark:text-blue-200 leading-relaxed">
-                  {deliveredVia === 'SMS_GATEWAY'
-                    ? 'আপনার মোবাইল নম্বরে ৬-সংখ্যার ভেরিফিকেশন কোড (OTP) পাঠানো হয়েছে।'
-                    : deliveredVia === 'SMTP'
-                    ? 'আপনার রেজিস্টার্ড ইমেইলে ৬-সংখ্যার ভেরিফিকেশন কোড (OTP) পাঠানো হয়েছে।'
-                    : 'ভেরিফিকেশন কোড তৈরি হয়েছে — নিচের ৬-সংখ্যার কোডটি ব্যবহার করুন:'}
-                </p>
-
-                {previewOtpCode && (
-                  <div className="flex items-center justify-between gap-3 bg-white dark:bg-slate-900 px-3 py-2 rounded-lg border border-blue-200 dark:border-blue-700">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                        Verification Code:
-                      </span>
-                      <span className="font-mono text-base font-black tracking-[0.2em] text-blue-700 dark:text-blue-300 tabular-nums">
-                        {previewOtpCode}
-                      </span>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+                      <CreditCard className="w-5 h-5" />
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setVerificationCode(previewOtpCode)}
-                      className="text-[11px] font-bold px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white whitespace-nowrap shrink-0"
-                    >
-                      Auto Fill
-                    </button>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-extrabold text-slate-900 dark:text-white text-sm">
+                          SSLCommerz অনলাইন পেমেন্ট
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                            methods?.sslcommerz.enabled
+                              ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                              : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                          }`}
+                        >
+                          {methods?.sslcommerz.enabled
+                            ? methods.sslcommerz.mode === 'sandbox-api'
+                              ? 'Sandbox'
+                              : 'Instant Unlock'
+                            : 'Setup Pending'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        bKash, Nagad, Rocket, VISA / Mastercard ও Net Banking (অটো-যাচাই)
+                      </p>
+                    </div>
                   </div>
-                )}
-              </div>
+                  <div
+                    className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                      activeMode === 'SSLCOMMERZ'
+                        ? 'border-blue-600'
+                        : 'border-slate-300 dark:border-slate-600'
+                    }`}
+                  >
+                    {activeMode === 'SSLCOMMERZ' && (
+                      <div className="w-2.5 h-2.5 rounded-full bg-blue-600" />
+                    )}
+                  </div>
+                </button>
 
-              {/* Verification Code (OTP) Input */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                    ৬-সংখ্যার ভেরিফিকেশন কোড (Verification Code) <span className="text-red-500">*</span>
-                  </label>
+                {/* 2. Direct bKash PGW (only shown if merchant API configured) */}
+                {methods?.bkash.enabled && (
                   <button
                     type="button"
-                    disabled={resendingCode}
-                    onClick={handleResendCode}
-                    className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 disabled:opacity-50"
-                  >
-                    <RefreshCw className={`w-3 h-3 ${resendingCode ? 'animate-spin' : ''}`} />
-                    পুনরায় কোড পাঠান
-                  </button>
-                </div>
-                <input
-                  type="text"
-                  required
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  value={verificationCode}
-                  onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="• • • • • •"
-                  className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-center font-mono text-lg font-extrabold tracking-[0.35em] tabular-nums outline-none focus:border-blue-600"
-                />
-              </div>
-
-              {/* Channel PIN / Password Input */}
-              <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-700">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                  <KeyRound className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                  {activeChannel.pinLabel} <span className="text-red-500">*</span>
-                </label>
-                <div className="relative">
-                  <input
-                    type={showPin ? 'text' : 'password'}
-                    required
-                    autoComplete="off"
-                    inputMode={channel === 'BKASH' || channel === 'NAGAD' ? 'numeric' : 'text'}
-                    maxLength={activeChannel.pinMaxLength}
-                    value={pinOrPassword}
-                    onChange={(e) => {
-                      const val =
-                        channel === 'BKASH' || channel === 'NAGAD'
-                          ? e.target.value.replace(/\D/g, '').slice(0, activeChannel.pinMaxLength)
-                          : e.target.value;
-                      setPinOrPassword(val);
+                    onClick={() => {
+                      setActiveMode('BKASH_PGW');
+                      setErrorMsg(null);
                     }}
-                    placeholder={activeChannel.pinPlaceholder}
-                    className="w-full pl-4 pr-11 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-sm font-mono font-bold tracking-widest outline-none focus:border-blue-600"
-                  />
+                    className={`w-full text-left p-3.5 rounded-2xl border-2 transition-all flex items-center justify-between gap-3 ${
+                      activeMode === 'BKASH_PGW'
+                        ? 'border-[#E2136E] bg-pink-50/70 dark:bg-pink-950/30 shadow-sm'
+                        : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-900'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-[#E2136E] text-white flex items-center justify-center shrink-0">
+                        <Smartphone className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-extrabold text-slate-900 dark:text-white text-sm">
+                          অফিসিয়াল bKash পেমেন্ট গেটওয়ে
+                        </div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          বিকাশ মার্চেন্ট পোর্টালে অটোমেটিক টাকা কেটে কোর্স আনলক হবে
+                        </p>
+                      </div>
+                    </div>
+                    <div
+                      className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                        activeMode === 'BKASH_PGW'
+                          ? 'border-[#E2136E]'
+                          : 'border-slate-300 dark:border-slate-600'
+                      }`}
+                    >
+                      {activeMode === 'BKASH_PGW' && (
+                        <div className="w-2.5 h-2.5 rounded-full bg-[#E2136E]" />
+                      )}
+                    </div>
+                  </button>
+                )}
+
+                {/* 3. Verified Send Money + TrxID */}
+                {configuredManualChannels.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setShowPin((prev) => !prev)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white"
-                    aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
+                    onClick={() => {
+                      setActiveMode('MANUAL');
+                      setErrorMsg(null);
+                    }}
+                    className={`w-full text-left p-3.5 rounded-2xl border-2 transition-all flex items-center justify-between gap-3 ${
+                      activeMode === 'MANUAL'
+                        ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/30 shadow-sm'
+                        : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-900'
+                    }`}
                   >
-                    {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                        <Wallet className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-extrabold text-slate-900 dark:text-white text-sm">
+                          Send Money + TrxID ভেরিফিকেশন
+                        </div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          {configuredManualChannels.map((c) => WALLET_META[c].shortLabel).join(' / ')} নম্বরে Send Money করে TrxID দিন (অ্যাডমিন যাচাই করে আনলক করবেন)
+                        </p>
+                      </div>
+                    </div>
+                    <div
+                      className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                        activeMode === 'MANUAL'
+                          ? 'border-emerald-600'
+                          : 'border-slate-300 dark:border-slate-600'
+                      }`}
+                    >
+                      {activeMode === 'MANUAL' && (
+                        <div className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
+                      )}
+                    </div>
                   </button>
-                </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {activeChannel.pinHint}
-                </p>
+                )}
               </div>
             </div>
 
@@ -1092,32 +902,194 @@ export default function CheckoutCard({
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className={`w-full py-4 px-6 rounded-2xl text-white font-black text-sm tracking-wide flex items-center justify-center gap-2.5 shadow-lg transition-all disabled:opacity-60 ${activeChannel.accentBg}`}
-            >
-              {submitting ? (
-                <>
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                  <span>কোড ও পিন যাচাই করে কোর্স আনলক হচ্ছে...</span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="w-5 h-5" />
-                  <span>
-                    ভেরিফাই ও ৳{payableAmount.toLocaleString('en-US')} পেমেন্ট কনফার্ম করুন
-                  </span>
-                </>
-              )}
-            </button>
-          </form>
-        )}
+            {/* Mode Content */}
+            {activeMode === 'SSLCOMMERZ' && (
+              <div className="space-y-3">
+                {methods?.sslcommerz.enabled ? (
+                  <>
+                    <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200/70 dark:border-blue-800 text-xs text-blue-900 dark:text-blue-200 leading-relaxed">
+                      নিচের বাটনে ক্লিক করলে আপনি অফিসিয়াল <strong>SSLCommerz</strong> নিরাপদ
+                      পেমেন্ট পেজে চলে যাবেন। সেখানে bKash, Nagad, Rocket, কার্ড বা ব্যাংকের মাধ্যমে
+                      টাকা পরিশোধ হলেই অটোমেটিক কোর্স আনলক হবে।
+                    </div>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={handleSslCommerzPay}
+                      className="w-full py-4 px-6 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-black text-sm tracking-wide flex items-center justify-center gap-2.5 shadow-lg shadow-blue-600/20 transition-all disabled:opacity-60"
+                    >
+                      {submitting ? (
+                        <>
+                          <Loader2 className="w-5 h-5 animate-spin" />
+                          <span>SSLCommerz গেটওয়েতে নেওয়া হচ্ছে...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>
+                            SSLCommerz দিয়ে পেমেন্ট করুন (৳{payableAmount.toLocaleString('en-US')})
+                          </span>
+                          <ArrowRight className="w-4 h-4" />
+                        </>
+                      )}
+                    </button>
+                  </>
+                ) : (
+                  <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 space-y-2 text-xs text-amber-900 dark:text-amber-200">
+                    <p className="font-bold">SSLCommerz গেটওয়ে এখনো কনফিগার করা হয়নি।</p>
+                    <p>
+                      ফ্রি অ্যাক্সেস রোধ করতে পেমেন্ট ছাড়া কোনো কোর্স আনলক হবে না।{' '}
+                      {configuredManualChannels.length > 0
+                        ? 'উপর থেকে Send Money + TrxID অপশন ব্যবহার করে পেমেন্ট সম্পন্ন করতে পারেন।'
+                        : 'অ্যাডমিন প্যানেলের Settings থেকে SSLCommerz Store ID অথবা bKash/Nagad নম্বর সেট করুন।'}
+                    </p>
+                    {configuredManualChannels.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveMode('MANUAL')}
+                        className="mt-1 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs inline-flex items-center gap-1.5"
+                      >
+                        Send Money + TrxID দিয়ে পেমেন্ট করুন
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
-        <div className="flex items-center justify-center gap-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400 pt-1">
-          <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
-          <span>OTP ভেরিফিকেশন ও পিন/পাসওয়ার্ড যাচাইয়ের সাথে সাথেই কোর্স আনলক হবে</span>
-        </div>
+            {activeMode === 'BKASH_PGW' && methods?.bkash.enabled && (
+              <div className="space-y-3">
+                <div className="p-3.5 rounded-xl bg-pink-50/70 dark:bg-pink-950/40 border border-pink-200 dark:border-pink-800 text-xs text-pink-950 dark:text-pink-200 leading-relaxed">
+                  নিচের বাটনে ক্লিক করলে সরাসরি অফিসিয়াল <strong>bKash Checkout</strong> পেজে
+                  যাবেন এবং আপনার বিকাশ অ্যাকাউন্ট থেকে টাকা কাটার পরই কোর্স চালু হবে।
+                </div>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleBkashPgwPay}
+                  className="w-full py-4 px-6 rounded-2xl bg-[#E2136E] hover:bg-[#c80f60] text-white font-black text-sm tracking-wide flex items-center justify-center gap-2.5 shadow-lg transition-all disabled:opacity-60"
+                >
+                  {submitting ? (
+                    <>
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                      <span>bKash গেটওয়েতে নেওয়া হচ্ছে...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>
+                        bKash দিয়ে পেমেন্ট করুন (৳{payableAmount.toLocaleString('en-US')})
+                      </span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {activeMode === 'MANUAL' && configuredManualChannels.length > 0 && (
+              <form onSubmit={handleManualSubmit} className="space-y-4">
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-4">
+                  <div className="flex flex-wrap gap-2">
+                    {configuredManualChannels.map((ch) => {
+                      const meta = WALLET_META[ch];
+                      const selected = manualChannel === ch;
+                      return (
+                        <button
+                          key={ch}
+                          type="button"
+                          onClick={() => {
+                            setManualChannel(ch);
+                            setCopiedRecipient(false);
+                          }}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border-2 transition-all ${
+                            selected
+                              ? `${meta.accentBorder} ${meta.accentSoft} text-slate-900 dark:text-white`
+                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900'
+                          }`}
+                        >
+                          {meta.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2">
+                    <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                      নিচের <strong>{WALLET_META[manualChannel].label}</strong> নম্বরে ঠিক{' '}
+                      <strong className="text-slate-900 dark:text-white">
+                        ৳{payableAmount.toLocaleString('en-US')}
+                      </strong>{' '}
+                      Send Money করুন:
+                    </p>
+                    <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                      <span className="font-mono text-base font-black text-slate-900 dark:text-white tabular-nums">
+                        {activeRecipientNumber}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleCopyNumber}
+                        className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 text-white text-xs font-bold flex items-center gap-1.5 shrink-0"
+                      >
+                        {copiedRecipient ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedRecipient ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-amber-700 dark:text-amber-300 font-semibold">
+                      নিরাপত্তার স্বার্থে আপনার বিকাশ/নগদ পিন এখানে লিখবেন না। টাকা পাঠানোর পর প্রাপ্ত TrxID নিচে দিন।
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
+                        যে নম্বর থেকে পাঠিয়েছেন <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="tel"
+                        required
+                        value={senderNumber}
+                        onChange={(e) => setSenderNumber(e.target.value)}
+                        placeholder="017XXXXXXXX"
+                        className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-sm font-bold tabular-nums outline-none focus:border-blue-600"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
+                        Transaction ID (TrxID) <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={transactionId}
+                        onChange={(e) => setTransactionId(e.target.value.toUpperCase())}
+                        placeholder="যেমন: BGH7A2K9X1"
+                        className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl text-sm font-mono font-bold uppercase outline-none focus:border-blue-600"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full py-4 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm tracking-wide flex items-center justify-center gap-2.5 shadow-lg transition-all disabled:opacity-60"
+                >
+                  {submitting ? (
+                    <>
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                      <span>তথ্য জমা হচ্ছে...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>পেমেন্ট ভেরিফিকেশনের জন্য সাবমিট করুন</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+              </form>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

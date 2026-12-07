@@ -509,6 +509,16 @@ function getCachedSiteCoursesMap(): Map<string, CourseRecord> {
   }
 }
 
+function isSiteCoursesInitialized(): boolean {
+  try {
+    if (!fs.existsSync(SITE_DB_FILE)) return false;
+    const parsed = JSON.parse(fs.readFileSync(SITE_DB_FILE, 'utf8'));
+    return Array.isArray(parsed?.courses);
+  } catch {
+    return false;
+  }
+}
+
 export function getCourseFromCatalog(
   courseId: string,
   fallbackTitle?: string,
@@ -521,6 +531,11 @@ export function getCourseFromCatalog(
     (c) => c.id === courseId || c.slug === courseId
   );
   if (matched) return matched;
+
+  // Never allow client-supplied fallbackPriceBdt to invent arbitrary courses once admin catalog exists
+  if (isSiteCoursesInitialized()) {
+    return null;
+  }
 
   if (fallbackTitle && typeof fallbackPriceBdt === 'number' && fallbackPriceBdt >= 0) {
     return {
@@ -704,6 +719,22 @@ export function getOrderByBkashPaymentId(paymentId: string): PaymentOrder | null
 export function getOrderBySslTranId(tranId: string): PaymentOrder | null {
   const state = loadState();
   return state.paymentOrders.find((o) => o.sslTranId === tranId) || null;
+}
+
+export function getOrderByTransactionId(trxId: string): PaymentOrder | null {
+  const clean = trxId.trim().toUpperCase();
+  if (!clean) return null;
+  const state = loadState();
+  return (
+    state.paymentOrders.find(
+      (o) =>
+        o.status !== 'FAILED' &&
+        o.status !== 'CANCELLED' &&
+        String(o.gatewayTransactionId || '')
+          .trim()
+          .toUpperCase() === clean
+    ) || null
+  );
 }
 
 export function listAllOrders(userId?: string): PaymentOrder[] {

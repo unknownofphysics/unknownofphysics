@@ -24,6 +24,7 @@ const MAX_KV_MEDIA_SYNC_BYTES = 750 * 1024;
 const TRACKED_STATE_FILES = new Set<string>([
   'admin-auth.json',
   'otp-sender-config.json',
+  'payment-gateway-config.json',
   '.admin-session-secret',
   '.admin-otp-challenges.json',
   'students-db.json',
@@ -45,6 +46,8 @@ const FAST_FLUSH_FILES = new Set<string>([
   'students-db.json',
   'admin-auth.json',
   'otp-sender-config.json',
+  'payment-gateway-config.json',
+  'payments-db.json',
   'books-db.json',
 ]);
 

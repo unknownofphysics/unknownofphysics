@@ -1,6 +1,7 @@
 export type PaymentGateway =
   | 'BKASH'
   | 'NAGAD'
+  | 'ROCKET'
   | 'ATM_CARD'
   | 'BANK'
   | 'SSLCOMMERZ'

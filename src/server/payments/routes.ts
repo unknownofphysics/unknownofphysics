@@ -13,6 +13,7 @@ import {
   getOrderByBkashPaymentId,
   getOrderById,
   getOrderBySslTranId,
+  getOrderByTransactionId,
   getUserEnrollments,
   listAllEnrollments,
   listAllOrders,
@@ -32,12 +33,21 @@ import { verifyCourseAccess } from '../access/accessGuard.ts';
 import {
   createBkashPayment,
   executeBkashPayment,
+  getBkashConfig,
   grantBkashToken,
 } from './bkashService.ts';
 import {
+  getSslCommerzConfig,
   initSslCommerzSession,
+  testSslCommerzConnection,
   validateSslCommerzPayment,
 } from './sslcommerzService.ts';
+import {
+  getPublicCheckoutMethods,
+  getPublicGatewayConfigSummary,
+  loadManualRecipientNumbers,
+  saveStoredPaymentGatewayConfig,
+} from './gatewayConfig.ts';
 import type { Enrollment, PaymentOrder } from './types.ts';
 import { broadcastNotification } from '../notifications/store.ts';
 import { deleteStudentProgress, wipeAllProgress } from '../courses/routes.ts';
@@ -50,21 +60,7 @@ import {
   findStudentById,
   wipeAllStudentAccounts,
 } from '../students/authStore.ts';
-import {
-  createGatewayPaymentChallenge,
-  resendGatewayPaymentChallenge,
-  verifyAndConsumeGatewayChallenge,
-  type PaymentChannel,
-} from './gatewayChallengeService.ts';
-
-function escapeHtml(input: string): string {
-  return input
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+import { flushCloudSyncNow } from '../storage/dataDir.ts';
 
 function getAppOrigin(req: Request): string {
   if (process.env.APP_URL?.trim()) {
@@ -79,6 +75,12 @@ function getAppOrigin(req: Request): string {
 export function createPaymentsRouter() {
   const router = express.Router();
   router.use(express.urlencoded({ extended: true }));
+
+  // 0. Public available payment gateway capabilities (no secrets exposed)
+  router.get('/gateway-methods', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, private');
+    return res.json(getPublicCheckoutMethods());
+  });
 
   // 1. Validate Promo Code (Server-side calculation)
   router.post('/validate-promo', (req: Request, res: Response) => {
@@ -410,7 +412,8 @@ export function createPaymentsRouter() {
         return res.status(400).json({ error: 'userId and courseId are required' });
       }
 
-      if (mode === 'ADMIN_MANUAL') {
+      const isAdminManual = mode === 'ADMIN_MANUAL';
+      if (isAdminManual) {
         const token = extractAdminToken(req);
         const adminSession = verifyAdminSessionToken(token);
         if (!adminSession || adminSession.role !== 'FULL_ADMIN') {
@@ -420,14 +423,20 @@ export function createPaymentsRouter() {
 
       const course = getCourseFromCatalog(
         String(courseId),
-        typeof courseTitle === 'string' ? courseTitle : undefined,
-        typeof priceBdt === 'number' ? priceBdt : 0
+        isAdminManual && typeof courseTitle === 'string' ? courseTitle : undefined,
+        isAdminManual && typeof priceBdt === 'number' ? priceBdt : undefined
       );
 
+      if (!isAdminManual && !course) {
+        return res.status(404).json({
+          error: 'কোর্সটি সার্ভারে পাওয়া যায়নি। পেমেন্ট ছাড়া এনরোল করা যাবে না।',
+        });
+      }
+
       const authoritativePrice = course?.priceBdt ?? Math.max(0, Number(priceBdt) || 0);
-      if (mode !== 'ADMIN_MANUAL' && authoritativePrice > 0) {
+      if (!isAdminManual && authoritativePrice > 0) {
         return res.status(403).json({
-          error: 'পেইড কোর্সে অ্যাক্সেস পেতে পেমেন্ট সম্পন্ন করতে হবে। পেমেন্ট ছাড়া এনরোল করা যাবে না।',
+          error: 'পেইড কোর্সে অ্যাক্সেস পেতে ভেরিফায়েড পেমেন্ট সম্পন্ন করতে হবে। পেমেন্ট ছাড়া এনরোল করা যাবে না।',
         });
       }
 
@@ -522,6 +531,8 @@ export function createPaymentsRouter() {
 
         return { order, enrollment };
       });
+
+      await flushCloudSyncNow();
 
       return res.json({
         activated: true,
@@ -631,7 +642,7 @@ export function createPaymentsRouter() {
         };
       });
 
-      return res.json({ items });
+      return res.json({ items, verifications: items });
     } catch (err) {
       console.error('[Admin Group Verifications Error]', err);
       return res.status(500).json({ error: 'Failed to load group verifications' });
@@ -708,50 +719,77 @@ export function createPaymentsRouter() {
     }
   });
 
-  // 4b. Gateway Verification Code (OTP) + Account Validation Step 1
-  router.post('/gateway/initiate-challenge', async (req: Request, res: Response) => {
+  // 4b. Disabled PIN/OTP bypass endpoints (410 Gone — prevents unpaid course unlocks)
+  const legacyBypassDisabled = (_req: Request, res: Response) =>
+    res.status(410).json({
+      error:
+        'পিন-ভিত্তিক সরাসরি কোর্স আনলক বন্ধ করা হয়েছে। অনুগ্রহ করে SSLCommerz অফিসিয়াল পেমেন্ট গেটওয়ে অথবা ভেরিফায়েড Send Money (TrxID) ব্যবহার করুন।',
+    });
+  router.post('/gateway/initiate-challenge', legacyBypassDisabled);
+  router.post('/gateway/resend-code', legacyBypassDisabled);
+  router.post('/gateway/confirm-payment', legacyBypassDisabled);
+  router.post('/instant-pay', legacyBypassDisabled);
+
+  // 4c. Verified Manual Send Money Submission (bKash / Nagad / Rocket + TrxID)
+  // Creates a PENDING order ONLY; course stays LOCKED until Admin verifies & approves.
+  router.post('/manual/submit', async (req: Request, res: Response) => {
     try {
-      const {
-        userId,
-        courseId,
-        channel,
-        promoCode,
-        notifyEmail,
-        accountNumber,
-        cardNumber,
-        cardExpiry,
-        cardCvc,
-        cardHolderName,
-        bankName,
-        accountHolderName,
-        fallbackTitle,
-        fallbackPriceBdt,
-      } = req.body || {};
+      const { userId, courseId, channel, senderNumber, transactionId, promoCode } = req.body || {};
 
       if (!userId || !courseId) {
-        return res.status(400).json({ error: 'userId and courseId are required' });
+        return res.status(400).json({ error: 'userId এবং courseId প্রয়োজন।' });
       }
 
-      const allowedChannels = ['BKASH', 'NAGAD', 'ATM_CARD', 'BANK'] as const;
-      const upperChannel = String(channel || '').toUpperCase();
-      if (!allowedChannels.includes(upperChannel as PaymentChannel)) {
-        return res.status(400).json({
-          error: 'সঠিক পেমেন্ট মাধ্যম (bKash, Nagad, ATM Card অথবা Bank) নির্বাচন করুন।',
+      const student = findStudentById(String(userId).trim());
+      if (!student) {
+        return res.status(404).json({
+          error: 'শিক্ষার্থীর অ্যাকাউন্ট পাওয়া যায়নি। অনুগ্রহ করে পুনরায় লগইন করুন।',
         });
       }
-      const cleanChannel = upperChannel as PaymentChannel;
 
-      const course = getCourseFromCatalog(
-        String(courseId),
-        typeof fallbackTitle === 'string' ? fallbackTitle : undefined,
-        typeof fallbackPriceBdt === 'number' ? fallbackPriceBdt : undefined
-      );
-
-      if (!course) {
-        return res.status(404).json({ error: 'Course not found' });
+      const cleanChannel = String(channel || '').trim().toUpperCase();
+      if (cleanChannel !== 'BKASH' && cleanChannel !== 'NAGAD' && cleanChannel !== 'ROCKET') {
+        return res.status(400).json({
+          error: 'সঠিক ওয়ালেট (bKash, Nagad অথবা Rocket) নির্বাচন করুন।',
+        });
       }
 
-      const existingEnrollment = getEnrollmentByUserAndCourse(String(userId), course.id);
+      const manualRecipients = loadManualRecipientNumbers();
+      const recipientNumber = manualRecipients[cleanChannel];
+      if (!recipientNumber) {
+        return res.status(503).json({
+          error: `এই মুহূর্তে ${cleanChannel} Send Money নম্বর অ্যাডমিন প্যানেলে সেট করা নেই।`,
+        });
+      }
+
+      const rawSender = String(senderNumber || '').trim().replace(/[\s-]/g, '');
+      const normalizedSender = rawSender.startsWith('+8801')
+        ? rawSender.slice(3)
+        : rawSender.startsWith('8801')
+          ? rawSender.slice(2)
+          : rawSender;
+      if (!/^01[3-9]\d{8}$/.test(normalizedSender)) {
+        return res.status(400).json({
+          error: 'সঠিক ১১-সংখ্যার প্রেরক মোবাইল নম্বর লিখুন (যেমন: 017XXXXXXXX)।',
+        });
+      }
+
+      const cleanTrxId = String(transactionId || '')
+        .trim()
+        .toUpperCase()
+        .replace(/\s+/g, '');
+      if (!/^[A-Z0-9]{6,32}$/.test(cleanTrxId)) {
+        return res.status(400).json({
+          error: 'সঠিক Transaction ID (TrxID) লিখুন (কমপক্ষে ৬ অক্ষরের অক্ষর/সংখ্যা)।',
+        });
+      }
+
+      const course = getCourseFromCatalog(String(courseId).trim());
+      if (!course) {
+        return res.status(404).json({ error: 'কোর্সটি খুঁজে পাওয়া যায়নি।' });
+      }
+
+      const existingEnrollment = getEnrollmentByUserAndCourse(student.id, course.id);
       if (existingEnrollment && existingEnrollment.status === 'ACTIVE') {
         const notExpired =
           !existingEnrollment.expiresAt ||
@@ -772,144 +810,40 @@ export function createPaymentsRouter() {
         });
       }
 
-      const studentRecord = findStudentById(String(userId));
-      const resolvedEmail =
-        (typeof notifyEmail === 'string' && notifyEmail.trim()) ||
-        studentRecord?.email ||
-        undefined;
-
-      const challenge = await createGatewayPaymentChallenge({
-        userId: String(userId),
-        courseId: course.id,
-        courseTitle: course.title,
-        channel: cleanChannel,
-        promoCode: pricing.valid ? pricing.code : undefined,
-        payableAmount: pricing.payableAmount,
-        notifyEmail: resolvedEmail,
-        accountNumber: typeof accountNumber === 'string' ? accountNumber : undefined,
-        cardNumber: typeof cardNumber === 'string' ? cardNumber : undefined,
-        cardExpiry: typeof cardExpiry === 'string' ? cardExpiry : undefined,
-        cardCvc: typeof cardCvc === 'string' ? cardCvc : undefined,
-        cardHolderName: typeof cardHolderName === 'string' ? cardHolderName : undefined,
-        bankName: typeof bankName === 'string' ? bankName : undefined,
-        accountHolderName: typeof accountHolderName === 'string' ? accountHolderName : undefined,
-      });
-
-      if ('error' in challenge) {
-        return res.status(400).json({ error: challenge.error });
-      }
-
-      res.setHeader('Cache-Control', 'no-store, private');
-      return res.json(challenge);
-    } catch (err: any) {
-      console.error('[Gateway Initiate Challenge Error]', err);
-      return res.status(500).json({
-        error: err?.message || 'ভেরিফিকেশন কোড পাঠানো যায়নি।',
-      });
-    }
-  });
-
-  // 4c. Gateway Resend Verification Code
-  router.post('/gateway/resend-code', async (req: Request, res: Response) => {
-    try {
-      const challengeId = String(req.body?.challengeId || '').trim();
-      const courseTitle = String(req.body?.courseTitle || 'Course').trim();
-      if (!challengeId) {
-        return res.status(400).json({ error: 'challengeId is required' });
-      }
-      const outcome = await resendGatewayPaymentChallenge(challengeId, courseTitle);
-      if ('error' in outcome) {
-        return res.status(outcome.retryAfterSec ? 429 : 400).json({ error: outcome.error });
-      }
-      res.setHeader('Cache-Control', 'no-store, private');
-      return res.json(outcome);
-    } catch (err: any) {
-      console.error('[Gateway Resend Error]', err);
-      return res.status(500).json({ error: 'কোড পুনরায় পাঠানো যায়নি।' });
-    }
-  });
-
-  // 4d. Gateway Confirm Payment — Requires BOTH 6-digit Verification Code & Channel PIN/Password
-  router.post('/gateway/confirm-payment', async (req: Request, res: Response) => {
-    try {
-      const {
-        challengeId,
-        userId,
-        courseId,
-        verificationCode,
-        pinOrPassword,
-        fallbackTitle,
-        fallbackPriceBdt,
-      } = req.body || {};
-
-      if (!challengeId || !userId || !courseId) {
-        return res.status(400).json({
-          error: 'challengeId, userId এবং courseId প্রয়োজন।',
+      const duplicateOrder = getOrderByTransactionId(cleanTrxId);
+      if (duplicateOrder) {
+        return res.status(409).json({
+          error: `Transaction ID "${cleanTrxId}" ইতিমধ্যেই ব্যবহার করা হয়েছে। প্রতিটি পেমেন্টের জন্য সঠিক ও ইউনিক TrxID দিন।`,
         });
       }
 
-      const verified = verifyAndConsumeGatewayChallenge({
-        challengeId: String(challengeId).trim(),
-        userId: String(userId).trim(),
-        courseId: String(courseId).trim(),
-        verificationCode: String(verificationCode || ''),
-        pinOrPassword: String(pinOrPassword || ''),
-      });
-
-      if ('error' in verified) {
-        return res.status(verified.status).json({ error: verified.error });
-      }
-
-      const challenge = verified.record;
-      const course = getCourseFromCatalog(
-        challenge.courseId,
-        typeof fallbackTitle === 'string' ? fallbackTitle : undefined,
-        typeof fallbackPriceBdt === 'number' ? fallbackPriceBdt : undefined
-      );
-
-      if (!course) {
-        return res.status(404).json({ error: 'Course not found' });
-      }
-
-      const existingEnrollment = getEnrollmentByUserAndCourse(challenge.userId, course.id);
-      if (existingEnrollment && existingEnrollment.status === 'ACTIVE') {
-        const notExpired =
-          !existingEnrollment.expiresAt ||
-          new Date() < new Date(existingEnrollment.expiresAt);
-        if (notExpired) {
-          return res.status(409).json({
-            error: 'আপনি ইতিমধ্যেই এই কোর্সে এনরোল করা আছেন।',
-            alreadyEnrolled: true,
-            courseSlug: course.slug,
-          });
-        }
-      }
-
-      const pricing = calculatePromoPricing(course.priceBdt, challenge.promoCode, course.id);
-      const payableAmount = pricing.payableAmount;
       const now = new Date().toISOString();
-      const orderId = generateId('ord');
-      const autoRef = `${challenge.channel}_${Date.now().toString(36).toUpperCase()}`;
-
+      const orderId = generateId('man');
       const order: PaymentOrder = {
         id: orderId,
-        userId: challenge.userId,
+        userId: student.id,
         courseId: course.id,
         courseSlug: course.slug,
         courseTitle: course.title,
-        amount: payableAmount,
-        gateway: challenge.channel,
+        amount: pricing.payableAmount,
+        gateway: cleanChannel,
         status: 'PENDING',
-        gatewayTransactionId: null,
+        gatewayTransactionId: cleanTrxId,
         bkashPaymentId: null,
         sslTranId: null,
         promoCodeDiscount: pricing.discountAmount,
         metadata: {
           originalPrice: course.priceBdt,
           promoCode: pricing.valid ? pricing.code : null,
-          channel: challenge.channel,
-          payerReference: challenge.payerLabel.slice(0, 80),
-          otpAndPinVerified: true,
+          manualVerification: true,
+          manualStatus: 'PENDING_REVIEW',
+          channel: cleanChannel,
+          recipientNumber,
+          senderNumber: normalizedSender,
+          studentName: student.full_name,
+          studentRoll: student.studentId,
+          studentPhone: student.phone,
+          submittedAt: now,
         },
         createdAt: now,
         updatedAt: now,
@@ -920,70 +854,236 @@ export function createPaymentsRouter() {
         state.auditLogs.push({
           id: generateId('aud'),
           orderId: order.id,
-          userId: order.userId,
-          event: 'ORDER_CREATED',
+          userId: student.id,
+          event: 'MANUAL_PAYMENT_SUBMITTED',
           details: {
-            gateway: challenge.channel,
-            amount: payableAmount,
-            maskedTarget: challenge.maskedTarget,
-            otpAndPinVerified: true,
+            channel: cleanChannel,
+            recipientNumber,
+            senderNumber: normalizedSender,
+            transactionId: cleanTrxId,
+            amount: pricing.payableAmount,
           },
           createdAt: now,
         });
       });
 
-      const fulfillmentSourceMap: Record<
-        PaymentChannel,
-        'INSTANT_BKASH' | 'INSTANT_NAGAD' | 'INSTANT_ATM_CARD' | 'INSTANT_BANK'
-      > = {
-        BKASH: 'INSTANT_BKASH',
-        NAGAD: 'INSTANT_NAGAD',
-        ATM_CARD: 'INSTANT_ATM_CARD',
-        BANK: 'INSTANT_BANK',
-      };
+      await flushCloudSyncNow();
 
-      const fulfillment = await fulfillEnrollment(order.id, {
-        gatewayTransactionId: autoRef,
-        paidAmount: payableAmount,
-        currency: 'BDT',
-        source: fulfillmentSourceMap[challenge.channel],
-        rawGatewayPayload: {
-          channel: challenge.channel,
-          maskedTarget: challenge.maskedTarget,
-          otpAndPinVerified: true,
-          confirmedAt: now,
-        },
+      broadcastNotification({
+        type: 'ANNOUNCEMENT',
+        title: `পেমেন্ট যাচাইয়ের অপেক্ষায় (${cleanTrxId})`,
+        message: `${course.title} (৳${pricing.payableAmount}) কোর্সের ${cleanChannel} Send Money তথ্য জমা হয়েছে। অ্যাডমিন টাকা যাচাই করে অ্যাপ্রুভ করলে আপনার কোর্স আনলক হবে।`,
+        courseId: course.id,
+        courseTitle: course.title,
+        targetUserId: student.id,
+        dedupeKey: `manual-submit:${order.id}`,
       });
 
       res.setHeader('Cache-Control', 'no-store, private');
-      return res.json({
-        paid: true,
-        activated: true,
-        order: fulfillment.order,
-        enrollment: enrichEnrollmentRecord(fulfillment.enrollment, [fulfillment.order]),
-        courseSlug: course.slug,
+      return res.status(201).json({
+        submitted: true,
+        pendingVerification: true,
+        order,
+        message:
+          'আপনার পেমেন্ট তথ্য (TrxID) যাচাইয়ের জন্য জমা হয়েছে। অ্যাডমিন পেমেন্ট প্রাপ্তি নিশ্চিত করে অ্যাপ্রুভ করলে কোর্স আনলক হবে।',
       });
     } catch (err: any) {
-      console.error('[Gateway Confirm Payment Error]', err);
+      console.error('[Manual Payment Submit Error]', err);
       return res.status(500).json({
-        error: err?.message || 'পেমেন্ট যাচাই ও সম্পন্ন করতে সমস্যা হয়েছে।',
+        error: err?.message || 'পেমেন্ট তথ্য জমা দিতে সমস্যা হয়েছে।',
       });
     }
   });
 
-  // 4e. Legacy instant-pay route locked down to require verified OTP & PIN challenge
-  router.post('/instant-pay', (_req: Request, res: Response) => {
-    return res.status(403).json({
-      error: 'পেমেন্ট সম্পন্ন করতে অ্যাকাউন্ট নম্বর, ৬-সংখ্যার ভেরিফিকেশন কোড এবং পিন/পাসওয়ার্ড যাচাই করা বাধ্যতামূলক।',
-    });
+  // 4d. Admin Payment Gateway Configuration & Testing Endpoints
+  router.get('/admin/gateway-config', requireFullAdminAuth, (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, private');
+    return res.json({ config: getPublicGatewayConfigSummary() });
+  });
+
+  router.post('/admin/gateway-config', requireFullAdminAuth, async (req: Request, res: Response) => {
+    try {
+      const body = req.body || {};
+      saveStoredPaymentGatewayConfig({
+        sslStoreId: typeof body.sslStoreId === 'string' ? body.sslStoreId : undefined,
+        sslStorePasswd: typeof body.sslStorePasswd === 'string' ? body.sslStorePasswd : undefined,
+        sslIsSandbox: typeof body.sslIsSandbox === 'boolean' ? body.sslIsSandbox : undefined,
+        clearSsl: Boolean(body.clearSsl),
+        bkashAppKey: typeof body.bkashAppKey === 'string' ? body.bkashAppKey : undefined,
+        bkashAppSecret: typeof body.bkashAppSecret === 'string' ? body.bkashAppSecret : undefined,
+        bkashUsername: typeof body.bkashUsername === 'string' ? body.bkashUsername : undefined,
+        bkashPassword: typeof body.bkashPassword === 'string' ? body.bkashPassword : undefined,
+        bkashIsSandbox: typeof body.bkashIsSandbox === 'boolean' ? body.bkashIsSandbox : undefined,
+        bkashBaseUrl: typeof body.bkashBaseUrl === 'string' ? body.bkashBaseUrl : undefined,
+        clearBkash: Boolean(body.clearBkash),
+      });
+      await flushCloudSyncNow();
+      res.setHeader('Cache-Control', 'no-store, private');
+      return res.json({
+        saved: true,
+        config: getPublicGatewayConfigSummary(),
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        error: err?.message || 'গেটওয়ে কনফিগারেশন সংরক্ষণ করা যায়নি।',
+      });
+    }
+  });
+
+  router.post('/admin/gateway-test', requireFullAdminAuth, async (req: Request, res: Response) => {
+    const gateway = String(req.body?.gateway || 'SSLCOMMERZ').toUpperCase();
+    res.setHeader('Cache-Control', 'no-store, private');
+    if (gateway === 'BKASH') {
+      const cfg = getBkashConfig();
+      if (!cfg.isConfigured) {
+        return res.json({
+          ok: false,
+          mode: 'not_configured',
+          message: 'bKash App Key, App Secret, Username ও Password সেট করা নেই।',
+        });
+      }
+      try {
+        const tok = await grantBkashToken(true);
+        return res.json({
+          ok: true,
+          mode: tok.mode,
+          message: `bKash ${tok.mode === 'sandbox-api' ? 'Sandbox' : 'Live'} টোকেন যাচাই সফল হয়েছে!`,
+        });
+      } catch (err: any) {
+        return res.json({
+          ok: false,
+          mode: cfg.mode,
+          message: `bKash সংযোগ ব্যর্থ: ${err?.message || 'Invalid credentials'}`,
+        });
+      }
+    }
+
+    const sslTest = await testSslCommerzConnection();
+    return res.json(sslTest);
+  });
+
+  // 4e. Admin Review for Pending Manual Send Money Orders (APPROVE -> unlock / REJECT -> mark FAILED)
+  router.post('/admin/manual-orders/:orderId/review', requireFullAdminAuth, async (req: Request, res: Response) => {
+    try {
+      const { orderId } = req.params;
+      const action = String(req.body?.action || '').trim().toUpperCase();
+      const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 240) : '';
+
+      if (action !== 'APPROVE' && action !== 'REJECT') {
+        return res.status(400).json({ error: 'action must be APPROVE or REJECT' });
+      }
+
+      const order = getOrderById(orderId);
+      if (!order) {
+        return res.status(404).json({ error: 'PaymentOrder not found' });
+      }
+
+      if (order.status !== 'PENDING') {
+        return res.status(400).json({
+          error: `এই অর্ডারটি ইতিমধ্যেই ${order.status} অবস্থায় আছে; পুনরায় রিভিউ করা যাবে না।`,
+        });
+      }
+
+      const now = new Date().toISOString();
+
+      if (action === 'APPROVE') {
+        const source =
+          order.gateway === 'NAGAD'
+            ? ('MANUAL_NAGAD' as const)
+            : order.gateway === 'ROCKET'
+              ? ('MANUAL_ROCKET' as const)
+              : ('MANUAL_BKASH' as const);
+
+        const fulfillment = await fulfillEnrollment(order.id, {
+          gatewayTransactionId: order.gatewayTransactionId || order.id,
+          paidAmount: order.amount,
+          currency: 'BDT',
+          source,
+          rawGatewayPayload: {
+            approvedByAdmin: true,
+            reviewedAt: now,
+            reviewNote: reason || 'অ্যাডমিন কর্তৃক পেমেন্ট ও TrxID যাচাই সম্পন্ন',
+            senderNumber: order.metadata?.senderNumber || '',
+            recipientNumber: order.metadata?.recipientNumber || '',
+          },
+        });
+
+        await runAtomicTransaction((state) => {
+          const target = state.paymentOrders.find((o) => o.id === order.id);
+          if (target) {
+            target.metadata = {
+              ...target.metadata,
+              manualStatus: 'APPROVED',
+              reviewedAt: now,
+              reviewNote: reason || 'অ্যাডমিন কর্তৃক ভেরিফায়েড ও অ্যাপ্রুভড',
+            };
+          }
+        });
+
+        await flushCloudSyncNow();
+
+        return res.json({
+          approved: true,
+          order: fulfillment.order,
+          enrollment: enrichEnrollmentRecord(fulfillment.enrollment, [fulfillment.order]),
+        });
+      }
+
+      const rejectedOrder = await runAtomicTransaction((state) => {
+        const target = state.paymentOrders.find((o) => o.id === order.id);
+        if (!target) return null;
+        target.status = 'FAILED';
+        target.updatedAt = now;
+        target.metadata = {
+          ...target.metadata,
+          manualStatus: 'REJECTED',
+          reviewedAt: now,
+          reviewNote: reason || 'প্রদত্ত Transaction ID যাচাই করে পেমেন্ট পাওয়া যায়নি।',
+        };
+        state.auditLogs.push({
+          id: generateId('aud'),
+          orderId: target.id,
+          userId: target.userId,
+          event: 'MANUAL_PAYMENT_REJECTED',
+          details: {
+            transactionId: target.gatewayTransactionId,
+            reason: target.metadata.reviewNote,
+          },
+          createdAt: now,
+        });
+        return target;
+      });
+
+      await flushCloudSyncNow();
+
+      broadcastNotification({
+        type: 'ANNOUNCEMENT',
+        title: `পেমেন্ট ভেরিফিকেশন বাতিল: ${order.courseTitle}`,
+        message: `${order.courseTitle} কোর্সের জন্য প্রদত্ত TrxID (${order.gatewayTransactionId || 'N/A'}) যাচাই করে পেমেন্ট পাওয়া যায়নি। ${reason ? `কারণ: ${reason}` : 'সঠিক TrxID দিয়ে পুনরায় চেষ্টা করুন।'}`,
+        courseId: order.courseId,
+        courseTitle: order.courseTitle,
+        targetUserId: order.userId,
+        dedupeKey: `manual-reject:${order.id}`,
+      });
+
+      return res.json({
+        rejected: true,
+        order: rejectedOrder,
+      });
+    } catch (err: any) {
+      console.error('[Manual Order Review Error]', err);
+      return res.status(500).json({
+        error: err?.message || 'অর্ডার রিভিউ সম্পন্ন করা যায়নি।',
+      });
+    }
   });
 
   // =========================================================================
-  // bKash Tokenized Checkout API Endpoints
+  // bKash Tokenized Checkout API Endpoints (Admin/Live PGW Only)
   // =========================================================================
 
   // POST /api/payments/bkash/grant-token
-  router.post('/bkash/grant-token', async (req: Request, res: Response) => {
+  router.post('/bkash/grant-token', requireFullAdminAuth, async (req: Request, res: Response) => {
     try {
       const forceRefresh = Boolean(req.body?.forceRefresh);
       const token = await grantBkashToken(forceRefresh);
@@ -1002,18 +1102,13 @@ export function createPaymentsRouter() {
   // POST /api/payments/bkash/create
   router.post('/bkash/create', async (req: Request, res: Response) => {
     try {
-      const { userId, courseId, promoCode, payerReference, fallbackTitle, fallbackPriceBdt } =
-        req.body || {};
+      const { userId, courseId, promoCode, payerReference } = req.body || {};
 
       if (!userId || !courseId) {
         return res.status(400).json({ error: 'userId and courseId are required' });
       }
 
-      const course = getCourseFromCatalog(
-        String(courseId),
-        typeof fallbackTitle === 'string' ? fallbackTitle : undefined,
-        typeof fallbackPriceBdt === 'number' ? fallbackPriceBdt : undefined
-      );
+      const course = getCourseFromCatalog(String(courseId));
 
       if (!course) {
         return res.status(404).json({ error: 'Course not found' });
@@ -1021,14 +1116,26 @@ export function createPaymentsRouter() {
 
       const existingEnrollment = getEnrollmentByUserAndCourse(String(userId), course.id);
       if (existingEnrollment && existingEnrollment.status === 'ACTIVE') {
-        return res.status(409).json({
-          error: 'আপনি ইতিমধ্যেই এই কোর্সে এনরোল করা আছেন।',
-          alreadyEnrolled: true,
-          courseSlug: course.slug,
-        });
+        const notExpired =
+          !existingEnrollment.expiresAt ||
+          new Date() < new Date(existingEnrollment.expiresAt);
+        if (notExpired) {
+          return res.status(409).json({
+            error: 'আপনি ইতিমধ্যেই এই কোর্সে এনরোল করা আছেন।',
+            alreadyEnrolled: true,
+            courseSlug: course.slug,
+          });
+        }
       }
 
       const pricing = calculatePromoPricing(course.priceBdt, promoCode, course.id);
+      if (pricing.payableAmount > 0 && !getBkashConfig().isConfigured) {
+        return res.status(503).json({
+          error:
+            'bKash Merchant API এখনো কনফিগার করা নেই। অনুগ্রহ করে SSLCommerz গেটওয়ে অথবা ভেরিফায়েড Send Money (TrxID) ব্যবহার করুন।',
+        });
+      }
+
       const now = new Date().toISOString();
       const orderId = generateId('ord');
 
@@ -1073,6 +1180,7 @@ export function createPaymentsRouter() {
           currency: 'BDT',
           source: 'FREE_COUPON',
         });
+        await flushCloudSyncNow();
         return res.json({
           orderId: order.id,
           bkashURL: `/payment/success?orderId=${encodeURIComponent(order.id)}`,
@@ -1106,6 +1214,8 @@ export function createPaymentsRouter() {
         }
       });
 
+      await flushCloudSyncNow();
+
       return res.json({
         orderId: order.id,
         paymentID: bkashResult.paymentID,
@@ -1124,6 +1234,12 @@ export function createPaymentsRouter() {
   // POST /api/payments/bkash/execute
   router.post('/bkash/execute', async (req: Request, res: Response) => {
     try {
+      if (!getBkashConfig().isConfigured) {
+        return res.status(503).json({
+          error: 'bKash Merchant Tokenized API কনফিগার করা নেই।',
+        });
+      }
+
       const { paymentID, orderId } = req.body || {};
       if (!paymentID) {
         return res.status(400).json({ error: 'paymentID is required' });
@@ -1137,15 +1253,24 @@ export function createPaymentsRouter() {
         return res.status(404).json({ error: 'PaymentOrder not found' });
       }
 
-      const execution = await executeBkashPayment(String(paymentID), order.amount);
-      if (execution.transactionStatus !== 'Completed') {
+      if (order.bkashPaymentId && order.bkashPaymentId !== String(paymentID)) {
+        return res.status(400).json({ error: 'bKash paymentID mismatch' });
+      }
+
+      const execution = await executeBkashPayment(String(paymentID));
+      if (
+        execution.transactionStatus !== 'Completed' ||
+        execution.currency.toUpperCase() !== 'BDT' ||
+        Math.abs(execution.amount - order.amount) > 0.01
+      ) {
         await markOrderFailedOrCancelled(
           order.id,
           'FAILED',
-          `bKash transactionStatus: ${execution.transactionStatus}`,
+          `bKash verification failed (${execution.transactionStatus}, ৳${execution.amount} ${execution.currency})`,
           execution.rawPayload
         );
-        return res.status(400).json({ error: 'Payment was not completed' });
+        await flushCloudSyncNow();
+        return res.status(400).json({ error: 'Payment validation failed or amount mismatch' });
       }
 
       const result = await fulfillEnrollment(order.id, {
@@ -1156,6 +1281,8 @@ export function createPaymentsRouter() {
         source: 'BKASH_EXECUTE',
         rawGatewayPayload: execution.rawPayload,
       });
+
+      await flushCloudSyncNow();
 
       return res.json(result);
     } catch (err: any) {
@@ -1196,18 +1323,29 @@ export function createPaymentsRouter() {
     }
 
     try {
-      const execution = await executeBkashPayment(
-        paymentID || order.bkashPaymentId || '',
-        order.amount
-      );
+      if (!getBkashConfig().isConfigured) {
+        return res.redirect(`/payment/fail?orderId=${encodeURIComponent(order.id)}&reason=not_configured`);
+      }
 
-      if (execution.transactionStatus !== 'Completed') {
+      const resolvedPaymentId = paymentID || order.bkashPaymentId || '';
+      if (!resolvedPaymentId || (order.bkashPaymentId && resolvedPaymentId !== order.bkashPaymentId)) {
+        return res.redirect(`/payment/fail?orderId=${encodeURIComponent(order.id)}&reason=payment_id_mismatch`);
+      }
+
+      const execution = await executeBkashPayment(resolvedPaymentId);
+
+      if (
+        execution.transactionStatus !== 'Completed' ||
+        execution.currency.toUpperCase() !== 'BDT' ||
+        Math.abs(execution.amount - order.amount) > 0.01
+      ) {
         await markOrderFailedOrCancelled(
           order.id,
           'FAILED',
-          `bKash status: ${execution.transactionStatus}`,
+          `bKash status/amount check failed: ${execution.transactionStatus} (${execution.amount} ${execution.currency})`,
           execution.rawPayload
         );
+        await flushCloudSyncNow();
         return res.redirect(
           `/payment/fail?orderId=${encodeURIComponent(order.id)}&reason=not_completed`
         );
@@ -1222,6 +1360,7 @@ export function createPaymentsRouter() {
         rawGatewayPayload: execution.rawPayload,
       });
 
+      await flushCloudSyncNow();
       return res.redirect(`/payment/success?orderId=${encodeURIComponent(order.id)}`);
     } catch (err: any) {
       console.error('[bKash Callback Error]', err);
@@ -1230,71 +1369,18 @@ export function createPaymentsRouter() {
         'FAILED',
         err?.message || 'Execution failed'
       );
+      await flushCloudSyncNow();
       return res.redirect(
         `/payment/fail?orderId=${encodeURIComponent(order.id)}&reason=execute_error`
       );
     }
   });
 
-  // Sandbox Interactive bKash Checkout Page (Active when BKASH_APP_KEY is not configured)
-  router.get('/bkash/sandbox-checkout', (req: Request, res: Response) => {
-    const orderId = String(req.query.orderId || '');
-    const paymentID = String(req.query.paymentID || '');
-    const order = getOrderById(orderId);
-
-    if (!order) {
-      return res.status(404).send('Order not found');
-    }
-
-    const safeTitle = escapeHtml(order.courseTitle);
-    const safeOrderId = escapeHtml(order.id);
-    const safePaymentId = escapeHtml(paymentID || order.bkashPaymentId || '');
-    const amountText = escapeHtml(order.amount.toFixed(2));
-
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    return res.send(`<!DOCTYPE html>
-<html lang="bn">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>bKash Sandbox Checkout - Unknown Of Physics</title>
-  <style>
-    body { font-family: system-ui, -apple-system, sans-serif; background: #fdf2f8; margin: 0; display: grid; place-items: center; min-height: 100vh; padding: 16px; }
-    .card { background: #fff; border-radius: 24px; max-width: 420px; width: 100%; overflow: hidden; box-shadow: 0 20px 50px rgba(226,19,110,0.18); border: 1px solid #fbcfe8; }
-    .hdr { background: #E2136E; color: #fff; padding: 24px; text-align: center; }
-    .hdr h1 { margin: 0; font-size: 22px; font-weight: 800; }
-    .hdr p { margin: 6px 0 0; font-size: 12px; opacity: 0.9; }
-    .body { padding: 24px; }
-    .row { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 12px; color: #334155; }
-    .amt { font-size: 28px; font-weight: 900; color: #0f172a; text-align: center; margin: 18px 0; }
-    .actions { display: grid; gap: 10px; margin-top: 20px; }
-    a.btn { display: block; text-align: center; padding: 14px; border-radius: 14px; font-weight: 700; text-decoration: none; font-size: 14px; }
-    .ok { background: #E2136E; color: #fff; }
-    .fail { background: #fee2e2; color: #b91c1c; }
-    .cancel { background: #f1f5f9; color: #475569; }
-    .badge { display: inline-block; background: rgba(255,255,255,0.2); padding: 4px 10px; border-radius: 999px; font-size: 11px; margin-bottom: 8px; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="hdr">
-      <span class="badge">SANDBOX TEST GATEWAY</span>
-      <h1>bKash Tokenized Checkout</h1>
-      <p>Payment ID: ${safePaymentId}</p>
-    </div>
-    <div class="body">
-      <div class="row"><span>কোর্স (Course)</span><strong>${safeTitle}</strong></div>
-      <div class="row"><span>অর্ডার আইডি (Order ID)</span><strong>${safeOrderId}</strong></div>
-      <div class="amt">৳${amountText} BDT</div>
-      <div class="actions">
-        <a class="btn ok" href="/api/payments/bkash/callback?paymentID=${encodeURIComponent(safePaymentId)}&orderId=${encodeURIComponent(safeOrderId)}&status=success">✓ Confirm Payment (Success)</a>
-        <a class="btn fail" href="/api/payments/bkash/callback?paymentID=${encodeURIComponent(safePaymentId)}&orderId=${encodeURIComponent(safeOrderId)}&status=failure">✕ Simulate Failed Payment</a>
-        <a class="btn cancel" href="/api/payments/bkash/callback?paymentID=${encodeURIComponent(safePaymentId)}&orderId=${encodeURIComponent(safeOrderId)}&status=cancel">← Cancel & Return</a>
-      </div>
-    </div>
-  </div>
-</body>
-</html>`);
+  // Disabled local demo bKash sandbox route
+  router.get('/bkash/sandbox-checkout', (_req: Request, res: Response) => {
+    return res
+      .status(410)
+      .json({ error: 'bKash local sandbox simulator disabled. Configure official bKash credentials or use SSLCommerz.' });
   });
 
   // =========================================================================
@@ -1311,34 +1397,40 @@ export function createPaymentsRouter() {
         customerName,
         customerEmail,
         customerPhone,
-        fallbackTitle,
-        fallbackPriceBdt,
       } = req.body || {};
 
       if (!userId || !courseId) {
         return res.status(400).json({ error: 'userId and courseId are required' });
       }
 
-      const course = getCourseFromCatalog(
-        String(courseId),
-        typeof fallbackTitle === 'string' ? fallbackTitle : undefined,
-        typeof fallbackPriceBdt === 'number' ? fallbackPriceBdt : undefined
-      );
-
+      const course = getCourseFromCatalog(String(courseId));
       if (!course) {
         return res.status(404).json({ error: 'Course not found' });
       }
 
       const existingEnrollment = getEnrollmentByUserAndCourse(String(userId), course.id);
       if (existingEnrollment && existingEnrollment.status === 'ACTIVE') {
-        return res.status(409).json({
-          error: 'আপনি ইতিমধ্যেই এই কোর্সে এনরোল করা আছেন।',
-          alreadyEnrolled: true,
-          courseSlug: course.slug,
-        });
+        const notExpired =
+          !existingEnrollment.expiresAt ||
+          new Date() < new Date(existingEnrollment.expiresAt);
+        if (notExpired) {
+          return res.status(409).json({
+            error: 'আপনি ইতিমধ্যেই এই কোর্সে এনরোল করা আছেন।',
+            alreadyEnrolled: true,
+            courseSlug: course.slug,
+          });
+        }
       }
 
       const pricing = calculatePromoPricing(course.priceBdt, promoCode, course.id);
+
+      if (pricing.payableAmount > 0 && !getSslCommerzConfig().isConfigured) {
+        return res.status(503).json({
+          error:
+            'SSLCommerz গেটওয়ে এখনো কনফিগার করা হয়নি। অ্যাডমিন প্যানেলে SSLCommerz Store ID & Password সেট করুন অথবা নিচের Send Money (TrxID) ব্যবহার করুন।',
+        });
+      }
+
       const now = new Date().toISOString();
       const orderId = generateId('ord');
       const tranId = `UOPSSL${Date.now()}${Math.floor(100 + Math.random() * 900)}`;
@@ -1383,6 +1475,7 @@ export function createPaymentsRouter() {
           currency: 'BDT',
           source: 'FREE_COUPON',
         });
+        await flushCloudSyncNow();
         return res.json({
           orderId: order.id,
           tranId,
@@ -1392,17 +1485,20 @@ export function createPaymentsRouter() {
       }
 
       const origin = getAppOrigin(req);
+      const student = findStudentById(String(userId));
       const session = await initSslCommerzSession({
         orderId: order.id,
         tranId,
         amount: pricing.payableAmount,
         courseTitle: course.title,
         courseCategory: course.category,
-        customerName: String(customerName || 'Student'),
-        customerEmail: String(customerEmail || 'student@uop.edu'),
-        customerPhone: String(customerPhone || '01700000000'),
+        customerName: String(customerName || student?.full_name || 'Student'),
+        customerEmail: String(customerEmail || student?.email || 'student@uop.edu'),
+        customerPhone: String(customerPhone || student?.phone || '01700000000'),
         origin,
       });
+
+      await flushCloudSyncNow();
 
       return res.json({
         orderId: order.id,
@@ -1424,6 +1520,10 @@ export function createPaymentsRouter() {
     payload: Record<string, any>,
     source: 'SSLCZ_IPN' | 'SSLCZ_SUCCESS'
   ) {
+    if (!getSslCommerzConfig().isConfigured) {
+      throw new Error('SSLCommerz gateway is not configured');
+    }
+
     const tranId = String(payload.tran_id || payload.tranId || '');
     const valId = String(payload.val_id || payload.valId || '');
     const orderIdParam = String(payload.value_a || payload.orderId || '');
@@ -1436,11 +1536,11 @@ export function createPaymentsRouter() {
       throw new Error('Matching PaymentOrder not found');
     }
 
-    const validation = await validateSslCommerzPayment(
-      valId,
-      order.sslTranId || tranId,
-      order.amount
-    );
+    if (!valId) {
+      throw new Error('Missing SSLCommerz val_id');
+    }
+
+    const validation = await validateSslCommerzPayment(valId);
 
     if (!validation.valid) {
       await markOrderFailedOrCancelled(
@@ -1449,27 +1549,59 @@ export function createPaymentsRouter() {
         `SSLCommerz validation failed: ${validation.status}`,
         validation.rawPayload
       );
+      await flushCloudSyncNow();
       throw new Error(`Invalid SSLCommerz status: ${validation.status}`);
     }
 
-    if (validation.tranId && order.sslTranId && validation.tranId !== order.sslTranId) {
+    if (!validation.tranId || !order.sslTranId || validation.tranId !== order.sslTranId) {
       await markOrderFailedOrCancelled(
         order.id,
         'FAILED',
         'SSLCommerz tran_id mismatch',
         validation.rawPayload
       );
+      await flushCloudSyncNow();
       throw new Error('Transaction ID mismatch');
     }
 
-    return fulfillEnrollment(order.id, {
+    if (validation.currency.toUpperCase() !== 'BDT') {
+      await markOrderFailedOrCancelled(
+        order.id,
+        'FAILED',
+        `SSLCommerz currency mismatch: ${validation.currency}`,
+        validation.rawPayload
+      );
+      await flushCloudSyncNow();
+      throw new Error('Invalid payment currency');
+    }
+
+    if (Math.abs(validation.amount - order.amount) > 0.01) {
+      await markOrderFailedOrCancelled(
+        order.id,
+        'FAILED',
+        `SSLCommerz amount mismatch: expected ৳${order.amount}, got ৳${validation.amount}`,
+        validation.rawPayload
+      );
+      await flushCloudSyncNow();
+      throw new Error('Paid amount mismatch');
+    }
+
+    const fulfillment = await fulfillEnrollment(order.id, {
       gatewayTransactionId: validation.bankTranId || validation.valId,
       paidAmount: validation.amount,
       currency: validation.currency,
       sslTranId: order.sslTranId || tranId,
       source,
-      rawGatewayPayload: validation.rawPayload,
+      rawGatewayPayload: {
+        ...validation.rawPayload,
+        cardType: validation.cardType,
+        cardIssuer: validation.cardIssuer,
+        cardBrand: validation.cardBrand,
+      },
     });
+
+    await flushCloudSyncNow();
+    return fulfillment;
   }
 
   // POST /api/payments/sslcommerz/ipn (Instant Payment Notification webhook)
@@ -1528,6 +1660,7 @@ export function createPaymentsRouter() {
         String(payload.error || 'SSLCommerz payment failed'),
         payload
       );
+      await flushCloudSyncNow();
     }
 
     return res.redirect(
@@ -1553,6 +1686,7 @@ export function createPaymentsRouter() {
         'User cancelled payment on SSLCommerz',
         payload
       );
+      await flushCloudSyncNow();
     }
 
     return res.redirect(
@@ -1562,89 +1696,11 @@ export function createPaymentsRouter() {
   router.post('/sslcommerz/cancel', sslCancelHandler);
   router.get('/sslcommerz/cancel', sslCancelHandler);
 
-  // Sandbox Interactive SSLCommerz Gateway (Active when SSLCZ_STORE_ID is not configured)
-  router.get('/sslcommerz/sandbox-checkout', (req: Request, res: Response) => {
-    const orderId = String(req.query.orderId || '');
-    const tranId = String(req.query.tranId || '');
-    const order = getOrderById(orderId);
-
-    if (!order) {
-      return res.status(404).send('Order not found');
-    }
-
-    const safeTitle = escapeHtml(order.courseTitle);
-    const safeOrderId = escapeHtml(order.id);
-    const safeTranId = escapeHtml(tranId || order.sslTranId || '');
-    const amountText = escapeHtml(order.amount.toFixed(2));
-    const valId = `VAL_${Date.now()}`;
-
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    return res.send(`<!DOCTYPE html>
-<html lang="bn">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SSLCommerz Sandbox Gateway - Unknown Of Physics</title>
-  <style>
-    body { font-family: system-ui, -apple-system, sans-serif; background: #eff6ff; margin: 0; display: grid; place-items: center; min-height: 100vh; padding: 16px; }
-    .card { background: #fff; border-radius: 24px; max-width: 440px; width: 100%; overflow: hidden; box-shadow: 0 20px 50px rgba(30,58,138,0.16); border: 1px solid #bfdbfe; }
-    .hdr { background: linear-gradient(135deg, #0f172a, #1d4ed8); color: #fff; padding: 24px; text-align: center; }
-    .hdr h1 { margin: 0; font-size: 20px; font-weight: 800; }
-    .hdr p { margin: 6px 0 0; font-size: 12px; opacity: 0.85; }
-    .body { padding: 24px; }
-    .methods { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-bottom: 18px; }
-    .chip { background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 10px; padding: 6px 12px; font-size: 12px; font-weight: 700; color: #334155; }
-    .row { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 10px; color: #334155; }
-    .amt { font-size: 28px; font-weight: 900; color: #1d4ed8; text-align: center; margin: 16px 0; }
-    .actions { display: grid; gap: 10px; margin-top: 16px; }
-    form { margin: 0; }
-    button { width: 100%; border: 0; padding: 14px; border-radius: 14px; font-weight: 700; font-size: 14px; cursor: pointer; }
-    .ok { background: #16a34a; color: #fff; }
-    .fail { background: #fee2e2; color: #b91c1c; }
-    .cancel { background: #f1f5f9; color: #475569; }
-    .badge { display: inline-block; background: rgba(255,255,255,0.15); padding: 4px 10px; border-radius: 999px; font-size: 11px; margin-bottom: 8px; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="hdr">
-      <span class="badge">SANDBOX TEST GATEWAY</span>
-      <h1>SSLCommerz Multi-Channel Checkout</h1>
-      <p>Tran ID: ${safeTranId}</p>
-    </div>
-    <div class="body">
-      <div class="methods">
-        <span class="chip">Nagad</span>
-        <span class="chip">Rocket</span>
-        <span class="chip">VISA / Mastercard</span>
-        <span class="chip">Net Banking</span>
-      </div>
-      <div class="row"><span>কোর্স (Course)</span><strong>${safeTitle}</strong></div>
-      <div class="row"><span>অর্ডার আইডি (Order ID)</span><strong>${safeOrderId}</strong></div>
-      <div class="amt">৳${amountText} BDT</div>
-      <div class="actions">
-        <form method="POST" action="/api/payments/sslcommerz/success">
-          <input type="hidden" name="tran_id" value="${safeTranId}" />
-          <input type="hidden" name="val_id" value="${valId}" />
-          <input type="hidden" name="value_a" value="${safeOrderId}" />
-          <button class="ok" type="submit">✓ Complete Payment (VALID)</button>
-        </form>
-        <form method="POST" action="/api/payments/sslcommerz/fail">
-          <input type="hidden" name="tran_id" value="${safeTranId}" />
-          <input type="hidden" name="value_a" value="${safeOrderId}" />
-          <input type="hidden" name="error" value="Insufficient balance (Simulated)" />
-          <button class="fail" type="submit">✕ Simulate Payment Failure</button>
-        </form>
-        <form method="POST" action="/api/payments/sslcommerz/cancel">
-          <input type="hidden" name="tran_id" value="${safeTranId}" />
-          <input type="hidden" name="value_a" value="${safeOrderId}" />
-          <button class="cancel" type="submit">← Cancel Payment</button>
-        </form>
-      </div>
-    </div>
-  </div>
-</body>
-</html>`);
+  // Disabled local demo SSLCommerz sandbox route
+  router.get('/sslcommerz/sandbox-checkout', (_req: Request, res: Response) => {
+    return res
+      .status(410)
+      .json({ error: 'SSLCommerz local sandbox simulator disabled. Configure official SSLCommerz credentials.' });
   });
 
   return router;
