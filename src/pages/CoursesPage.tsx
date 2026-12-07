@@ -363,12 +363,16 @@ export default function CoursesPage() {
               >
                 <div aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-emerald-400 via-teal-500 to-emerald-600" />
                 <div className="flex items-start justify-between gap-4">
-                  <div className="w-14 h-14 rounded-2xl bg-white dark:bg-slate-800 border border-emerald-200/90 dark:border-emerald-800/70 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 overflow-hidden shadow-sm group-hover:scale-105 transition-transform">
-                    {siteSettings.freeFolderLogoUrl ? (
+                  <div className="w-14 sm:w-16 aspect-square p-1.5 rounded-2xl bg-white dark:bg-slate-800 border border-emerald-200/90 dark:border-emerald-800/70 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 overflow-hidden shadow-sm group-hover:scale-105 transition-transform">
+                    {siteSettings.freeFolderLogoUrl && !brokenImages['root_free'] ? (
                       <img
                         src={siteSettings.freeFolderLogoUrl}
                         alt="FREE COURSE Logo"
-                        className="w-full h-full object-contain p-1"
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setBrokenImages((prev) => ({ ...prev, root_free: true }))
+                        }
+                        className="max-w-full max-h-full w-auto h-auto object-contain"
                       />
                     ) : (
                       <Folder className="w-7 h-7" />
@@ -409,12 +413,16 @@ export default function CoursesPage() {
               >
                 <div aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-blue-500 via-indigo-500 to-blue-700" />
                 <div className="flex items-start justify-between gap-4">
-                  <div className="w-14 h-14 rounded-2xl bg-white dark:bg-slate-800 border border-blue-200/90 dark:border-blue-800/70 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 overflow-hidden shadow-sm group-hover:scale-105 transition-transform">
-                    {siteSettings.paidFolderLogoUrl ? (
+                  <div className="w-14 sm:w-16 aspect-square p-1.5 rounded-2xl bg-white dark:bg-slate-800 border border-blue-200/90 dark:border-blue-800/70 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 overflow-hidden shadow-sm group-hover:scale-105 transition-transform">
+                    {siteSettings.paidFolderLogoUrl && !brokenImages['root_paid'] ? (
                       <img
                         src={siteSettings.paidFolderLogoUrl}
                         alt="PAID COURSE Logo"
-                        className="w-full h-full object-contain p-1"
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setBrokenImages((prev) => ({ ...prev, root_paid: true }))
+                        }
+                        className="max-w-full max-h-full w-auto h-auto object-contain"
                       />
                     ) : (
                       <Folder className="w-7 h-7" />
@@ -487,7 +495,7 @@ export default function CoursesPage() {
                         aria-hidden="true"
                         className={`absolute inset-x-0 top-0 h-1 z-10 bg-gradient-to-r ${cat.accentGradient}`}
                       />
-                      <div className="px-3 sm:px-3.5 pt-3 pb-2 border-b border-slate-100 dark:border-slate-800 flex items-start justify-between gap-2 shrink-0 bg-white/95 dark:bg-slate-900/95">
+                      <div className="w-full px-3 sm:px-3.5 pt-3 pb-2 border-b border-slate-100 dark:border-slate-800 flex items-start justify-between gap-2 shrink-0 bg-white/95 dark:bg-slate-900/95">
                         <span className="text-[11px] sm:text-xs font-extrabold text-slate-900 dark:text-white leading-snug text-left">
                           {cat.enLabel}
                         </span>
@@ -496,7 +504,7 @@ export default function CoursesPage() {
                         </span>
                       </div>
 
-                      <div className="aspect-square w-full p-2.5 flex items-center justify-center overflow-hidden bg-white dark:bg-slate-950/40 relative">
+                      <div className="aspect-square w-full p-3 sm:p-3.5 flex items-center justify-center overflow-hidden bg-white dark:bg-slate-950/40 relative">
                         {showLogo ? (
                           <img
                             src={logoUrl}
@@ -508,7 +516,7 @@ export default function CoursesPage() {
                                 [`cat_root_${cat.id}`]: true,
                               }))
                             }
-                            className="w-full h-full object-contain group-hover:scale-[1.03] transition-transform duration-200"
+                            className="max-w-full max-h-full w-auto h-auto object-contain group-hover:scale-[1.02] transition-transform duration-200"
                           />
                         ) : (
                           <div className="w-full h-full rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 flex items-center justify-center">
@@ -517,7 +525,7 @@ export default function CoursesPage() {
                         )}
                       </div>
 
-                      <div className="px-3 sm:px-3.5 py-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums shrink-0 bg-white/95 dark:bg-slate-900/95">
+                      <div className="w-full px-3 sm:px-3.5 py-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums shrink-0 bg-white/95 dark:bg-slate-900/95">
                         <span>{count} টি কোর্স</span>
                         <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
                       </div>
@@ -621,15 +629,17 @@ export default function CoursesPage() {
                               referrerPolicy="no-referrer"
                               className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-40 pointer-events-none"
                             />
-                            <img
-                              src={course.imageUrl}
-                              alt={course.title}
-                              referrerPolicy="no-referrer"
-                              onError={() =>
-                                setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
-                              }
-                              className="relative z-10 w-full h-full object-contain group-hover:scale-[1.03] transition-transform duration-300"
-                            />
+                            <div className="relative z-10 w-full h-full p-2 sm:p-2.5 flex items-center justify-center">
+                              <img
+                                src={course.imageUrl}
+                                alt={course.title}
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
+                                }
+                                className="max-w-full max-h-full w-auto h-auto object-contain group-hover:scale-[1.02] transition-transform duration-300"
+                              />
+                            </div>
                           </>
                         ) : (
                           <div

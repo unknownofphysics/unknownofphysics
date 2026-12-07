@@ -168,7 +168,7 @@ export default function RecentCoursesSlider() {
         <div className="relative w-full mx-auto rounded-2xl sm:rounded-3xl overflow-hidden bg-[#05060b] border border-slate-200/80 dark:border-slate-800 shadow-xl">
           <div
             onClick={() => handleOpenCourse(activeBanner.id)}
-            className="relative w-full h-[230px] sm:h-[360px] md:h-[450px] lg:h-[530px] xl:h-[580px] cursor-pointer group overflow-hidden"
+            className="relative w-full aspect-[16/10] sm:aspect-[16/9] min-h-[240px] max-h-[580px] cursor-pointer group overflow-hidden flex items-center justify-center"
           >
             {activeBannerHasImage ? (
               <>
@@ -179,18 +179,20 @@ export default function RecentCoursesSlider() {
                   referrerPolicy="no-referrer"
                   className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-45 pointer-events-none"
                 />
-                <img
-                  src={activeBanner.imageUrl}
-                  alt={activeBanner.title}
-                  referrerPolicy="no-referrer"
-                  onError={() =>
-                    setBrokenImages((prev) => ({
-                      ...prev,
-                      [`banner_${activeBanner.id}`]: true,
-                    }))
-                  }
-                  className="relative z-10 w-full h-full object-contain object-center transition-transform duration-500 group-hover:scale-[1.015]"
-                />
+                <div className="relative z-10 w-full h-full p-2 sm:p-4 flex items-center justify-center">
+                  <img
+                    src={activeBanner.imageUrl}
+                    alt={activeBanner.title}
+                    referrerPolicy="no-referrer"
+                    onError={() =>
+                      setBrokenImages((prev) => ({
+                        ...prev,
+                        [`banner_${activeBanner.id}`]: true,
+                      }))
+                    }
+                    className="max-w-full max-h-full w-auto h-auto object-contain object-center transition-transform duration-500 group-hover:scale-[1.015]"
+                  />
+                </div>
               </>
             ) : (
               <div
@@ -209,7 +211,7 @@ export default function RecentCoursesSlider() {
             )}
 
             {/* Contrast Scrim & Course Action Footer */}
-            <div className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/90 via-black/55 to-transparent pt-16 pb-9 px-5 sm:px-8 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/90 via-black/55 to-transparent pt-12 pb-8 px-4 sm:pt-16 sm:pb-9 sm:px-8 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
               <div className="min-w-0 max-w-2xl">
                 <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-rose-400 mb-1">
                   <span>Recent Announcement</span>
@@ -405,16 +407,18 @@ export default function RecentCoursesSlider() {
                           draggable={false}
                           className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-40 pointer-events-none"
                         />
-                        <img
-                          src={course.imageUrl}
-                          alt={course.title}
-                          referrerPolicy="no-referrer"
-                          draggable={false}
-                          onError={() =>
-                            setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
-                          }
-                          className="relative z-10 w-full h-full object-contain group-hover:scale-[1.03] transition-transform duration-300"
-                        />
+                        <div className="relative z-10 w-full h-full p-2 sm:p-2.5 flex items-center justify-center">
+                          <img
+                            src={course.imageUrl}
+                            alt={course.title}
+                            referrerPolicy="no-referrer"
+                            draggable={false}
+                            onError={() =>
+                              setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
+                            }
+                            className="max-w-full max-h-full w-auto h-auto object-contain group-hover:scale-[1.02] transition-transform duration-300"
+                          />
+                        </div>
                       </>
                     ) : (
                       <div
@@ -428,8 +432,8 @@ export default function RecentCoursesSlider() {
                         </span>
                       </div>
                     )}
-                    <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black/75 via-black/25 to-transparent pointer-events-none" />
-                    <span className="absolute bottom-2.5 left-3.5 text-[11px] font-bold text-white/95 tracking-wide">
+                    <div className="absolute inset-x-0 bottom-0 z-20 h-14 bg-gradient-to-t from-black/75 via-black/25 to-transparent pointer-events-none" />
+                    <span className="absolute bottom-2.5 left-3.5 z-20 text-[11px] font-bold text-white/95 tracking-wide">
                       {isFree ? 'FREE COURSE' : 'PAID COURSE'}
                     </span>
                   </div>

@@ -551,12 +551,12 @@ export default function AdminShopManager({
 
             {/* Cover Image Auto-Fit */}
             <div className="flex items-center gap-4">
-              <div className="w-24 aspect-[3/4] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 overflow-hidden shrink-0 flex items-center justify-center">
+              <div className="w-24 aspect-[3/4] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 overflow-hidden shrink-0 p-1.5 flex items-center justify-center">
                 {coverUrl ? (
                   <img
                     src={coverUrl}
                     alt="Book Cover"
-                    className="w-full h-full object-cover"
+                    className="max-w-full max-h-full w-auto h-auto object-contain"
                     referrerPolicy="no-referrer"
                   />
                 ) : (
@@ -832,12 +832,12 @@ export default function AdminShopManager({
                     {previewImages.map((imgUrl, idx) => (
                       <div
                         key={`${imgUrl}-${idx}`}
-                        className="relative aspect-[3/4] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800"
+                        className="relative aspect-[3/4] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-1 flex items-center justify-center"
                       >
                         <img
                           src={imgUrl}
                           alt={`Sample ${idx + 1}`}
-                          className="w-full h-full object-cover"
+                          className="max-w-full max-h-full w-auto h-auto object-contain"
                           referrerPolicy="no-referrer"
                         />
                         <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/75 text-white text-[9px] font-bold">
@@ -1000,16 +1000,16 @@ export default function AdminShopManager({
                       key={book.id}
                       className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex gap-4"
                     >
-                      <div className="w-20 aspect-[3/4] rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0 relative">
+                      <div className="w-20 aspect-[3/4] rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0 relative p-1 flex items-center justify-center">
                         {book.coverUrl ? (
                           <img
                             src={book.coverUrl}
                             alt={book.title}
-                            className="w-full h-full object-cover"
+                            className="max-w-full max-h-full w-auto h-auto object-contain"
                             referrerPolicy="no-referrer"
                           />
                         ) : (
-                          <BookOpen className="w-6 h-6 text-slate-400 absolute inset-0 m-auto" />
+                          <BookOpen className="w-6 h-6 text-slate-400" />
                         )}
                       </div>
                       <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">

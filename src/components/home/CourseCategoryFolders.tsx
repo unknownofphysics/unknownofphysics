@@ -345,7 +345,7 @@ export default function CourseCategoryFolders() {
                   />
 
                   {/* Bilingual Header: Left = English, Right = Bangla */}
-                  <div className="px-3 sm:px-3.5 pt-3 pb-2 border-b border-slate-100 dark:border-slate-800/80 flex items-start justify-between gap-2 shrink-0 bg-white/95 dark:bg-slate-900/95">
+                  <div className="w-full px-3 sm:px-3.5 pt-3 pb-2 border-b border-slate-100 dark:border-slate-800/80 flex items-start justify-between gap-2 shrink-0 bg-white/95 dark:bg-slate-900/95">
                     <span className="text-[11px] sm:text-xs font-extrabold text-slate-900 dark:text-white leading-snug text-left">
                       {cat.enLabel}
                     </span>
@@ -357,7 +357,7 @@ export default function CourseCategoryFolders() {
                   </div>
 
                   {/* True Square Full-Fit Logo Canvas (zero cropping) */}
-                  <div className="aspect-square w-full p-2.5 flex items-center justify-center overflow-hidden bg-white dark:bg-slate-950/40 relative">
+                  <div className="aspect-square w-full p-3 sm:p-3.5 flex items-center justify-center overflow-hidden bg-white dark:bg-slate-950/40 relative">
                     {showLogo ? (
                       <img
                         src={logoUrl}
@@ -366,7 +366,7 @@ export default function CourseCategoryFolders() {
                         onError={() =>
                           setBrokenImages((prev) => ({ ...prev, [`cat_${cat.id}`]: true }))
                         }
-                        className="w-full h-full object-contain transition-transform duration-200 group-hover:scale-[1.03]"
+                        className="max-w-full max-h-full w-auto h-auto object-contain transition-transform duration-200 group-hover:scale-[1.02]"
                       />
                     ) : (
                       <div
@@ -382,7 +382,7 @@ export default function CourseCategoryFolders() {
                   </div>
 
                   {/* Compact Folder Footer */}
-                  <div className="px-3 sm:px-3.5 py-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 text-[11px] font-bold tabular-nums shrink-0 bg-white/95 dark:bg-slate-900/95">
+                  <div className="w-full px-3 sm:px-3.5 py-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 text-[11px] font-bold tabular-nums shrink-0 bg-white/95 dark:bg-slate-900/95">
                     <span className="text-slate-600 dark:text-slate-300">
                       {loading ? '...' : `${count} টি কোর্স`}
                     </span>
@@ -492,15 +492,17 @@ export default function CourseCategoryFolders() {
                               referrerPolicy="no-referrer"
                               className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-40 pointer-events-none"
                             />
-                            <img
-                              src={course.imageUrl}
-                              alt={course.title}
-                              referrerPolicy="no-referrer"
-                              onError={() =>
-                                setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
-                              }
-                              className="relative z-10 w-full h-full object-contain group-hover:scale-[1.03] transition-transform duration-300"
-                            />
+                            <div className="relative z-10 w-full h-full p-2 sm:p-2.5 flex items-center justify-center">
+                              <img
+                                src={course.imageUrl}
+                                alt={course.title}
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
+                                }
+                                className="max-w-full max-h-full w-auto h-auto object-contain group-hover:scale-[1.02] transition-transform duration-300"
+                              />
+                            </div>
                           </>
                         ) : (
                           <div

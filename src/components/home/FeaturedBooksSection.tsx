@@ -31,6 +31,7 @@ const CLASS_LABEL: Record<string, string> = {
 export default function FeaturedBooksSection() {
   const [books, setBooks] = useState<PublicShopBook[]>([]);
   const [loading, setLoading] = useState(true);
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     let active = true;
@@ -122,14 +123,28 @@ export default function FeaturedBooksSection() {
                   to={`/shop?class=${encodeURIComponent(book.classCategory)}`}
                   className="group rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden hover:border-blue-500/60 dark:hover:border-blue-500/60 transition-colors flex flex-col"
                 >
-                  <div className="relative aspect-[3/4] bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                    {book.coverUrl ? (
-                      <img
-                        src={book.coverUrl}
-                        alt={book.title}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                      />
+                  <div className="relative aspect-[3/4] w-full bg-slate-100 dark:bg-slate-950 overflow-hidden border-b border-slate-100 dark:border-slate-800 flex items-center justify-center">
+                    {book.coverUrl && !brokenImages[book.id] ? (
+                      <>
+                        <img
+                          src={book.coverUrl}
+                          alt=""
+                          aria-hidden="true"
+                          referrerPolicy="no-referrer"
+                          className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-30 pointer-events-none"
+                        />
+                        <div className="relative z-10 w-full h-full p-2.5 flex items-center justify-center">
+                          <img
+                            src={book.coverUrl}
+                            alt={book.title}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setBrokenImages((prev) => ({ ...prev, [book.id]: true }))
+                            }
+                            className="max-w-full max-h-full w-auto h-auto object-contain drop-shadow-md group-hover:scale-[1.02] transition-transform duration-300"
+                          />
+                        </div>
+                      </>
                     ) : (
                       <div className="w-full h-full flex flex-col items-center justify-center p-5 text-center bg-gradient-to-br from-slate-800 to-slate-950 text-white">
                         <BookOpen className="w-10 h-10 text-blue-400 mb-3" />
@@ -139,12 +154,12 @@ export default function FeaturedBooksSection() {
                     )}
 
                     {book.discountPercent > 0 && (
-                      <span className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-black tabular-nums">
+                      <span className="absolute top-3 left-3 z-20 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-black tabular-nums">
                         {book.discountPercent}% OFF
                       </span>
                     )}
 
-                    <span className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-slate-950/80 text-white text-[10px] font-bold">
+                    <span className="absolute top-3 right-3 z-20 px-2.5 py-1 rounded-lg bg-slate-950/80 text-white text-[10px] font-bold">
                       {CLASS_LABEL[book.classCategory] || book.classCategory}
                     </span>
                   </div>

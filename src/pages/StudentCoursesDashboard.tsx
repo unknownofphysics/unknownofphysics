@@ -742,17 +742,19 @@ export default function StudentCoursesDashboard() {
                           referrerPolicy="no-referrer"
                           className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-40 pointer-events-none"
                         />
-                        <img
-                          src={course.imageUrl}
-                          alt={course.title}
-                          referrerPolicy="no-referrer"
-                          onError={() =>
-                            setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
-                          }
-                          className={`relative z-10 w-full h-full object-contain ${
-                            !isActive ? 'opacity-60 grayscale' : ''
-                          }`}
-                        />
+                        <div className="relative z-10 w-full h-full p-2 sm:p-2.5 flex items-center justify-center">
+                          <img
+                            src={course.imageUrl}
+                            alt={course.title}
+                            referrerPolicy="no-referrer"
+                            onError={() =>
+                              setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
+                            }
+                            className={`max-w-full max-h-full w-auto h-auto object-contain ${
+                              !isActive ? 'opacity-60 grayscale' : ''
+                            }`}
+                          />
+                        </div>
                       </>
                     ) : (
                       <div

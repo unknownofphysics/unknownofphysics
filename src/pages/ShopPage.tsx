@@ -200,6 +200,7 @@ export default function ShopPage() {
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
   const detectedStudentClass = useMemo(
     () => mapStudentClassToCategory(user?.user_metadata?.studentClass),
@@ -671,14 +672,28 @@ export default function ShopPage() {
                         className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden flex flex-col justify-between transition-colors hover:border-blue-500/50"
                       >
                         <div>
-                          <div className="relative aspect-[3/4] bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                            {book.coverUrl ? (
-                              <img
-                                src={book.coverUrl}
-                                alt={book.title}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover"
-                              />
+                          <div className="relative aspect-[3/4] w-full bg-slate-100 dark:bg-slate-950 overflow-hidden border-b border-slate-100 dark:border-slate-800 flex items-center justify-center">
+                            {book.coverUrl && !brokenImages[book.id] ? (
+                              <>
+                                <img
+                                  src={book.coverUrl}
+                                  alt=""
+                                  aria-hidden="true"
+                                  referrerPolicy="no-referrer"
+                                  className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-30 pointer-events-none"
+                                />
+                                <div className="relative z-10 w-full h-full p-2.5 flex items-center justify-center">
+                                  <img
+                                    src={book.coverUrl}
+                                    alt={book.title}
+                                    referrerPolicy="no-referrer"
+                                    onError={() =>
+                                      setBrokenImages((prev) => ({ ...prev, [book.id]: true }))
+                                    }
+                                    className="max-w-full max-h-full w-auto h-auto object-contain drop-shadow-md"
+                                  />
+                                </div>
+                              </>
                             ) : (
                               <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-slate-800 to-slate-950 text-white">
                                 <BookOpen className="w-12 h-12 text-blue-400 mb-3" />
@@ -688,12 +703,12 @@ export default function ShopPage() {
                             )}
 
                             {book.discountPercent > 0 && (
-                              <span className="absolute top-3 left-3 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-black tabular-nums">
+                              <span className="absolute top-3 left-3 z-20 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-black tabular-nums">
                                 {book.discountPercent}% OFF
                               </span>
                             )}
 
-                            <span className="absolute top-3 right-3 px-2.5 py-1 rounded-lg bg-slate-950/85 text-white text-[11px] font-bold">
+                            <span className="absolute top-3 right-3 z-20 px-2.5 py-1 rounded-lg bg-slate-950/85 text-white text-[11px] font-bold">
                               {classMeta?.label || book.classCategory}
                             </span>
 
@@ -704,7 +719,7 @@ export default function ShopPage() {
                                   setPreviewBook(book);
                                   setPreviewIndex(0);
                                 }}
-                                className="absolute bottom-3 left-3 right-3 py-2 px-3 rounded-xl bg-slate-950/85 hover:bg-blue-600 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 backdrop-blur-sm transition-colors"
+                                className="absolute bottom-3 left-3 right-3 z-20 py-2 px-3 rounded-xl bg-slate-950/85 hover:bg-blue-600 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 backdrop-blur-sm transition-colors"
                               >
                                 <Eye className="w-3.5 h-3.5" /> একটু পড়ে দেখুন (Free Sample · {book.previewImages.length} পৃষ্ঠা)
                               </button>
@@ -864,12 +879,19 @@ export default function ShopPage() {
                       >
                         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-5">
                           <div className="flex items-start gap-4">
-                            <div className="w-16 aspect-[3/4] rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0 border border-slate-200 dark:border-slate-700">
-                              {order.bookCoverUrl ? (
+                            <div className="w-16 aspect-[3/4] rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0 border border-slate-200 dark:border-slate-700 p-1 flex items-center justify-center">
+                              {order.bookCoverUrl && !brokenImages[`order_${order.id}`] ? (
                                 <img
                                   src={order.bookCoverUrl}
                                   alt={order.bookTitle}
-                                  className="w-full h-full object-cover"
+                                  referrerPolicy="no-referrer"
+                                  onError={() =>
+                                    setBrokenImages((prev) => ({
+                                      ...prev,
+                                      [`order_${order.id}`]: true,
+                                    }))
+                                  }
+                                  className="max-w-full max-h-full w-auto h-auto object-contain"
                                 />
                               ) : (
                                 <div className="w-full h-full flex items-center justify-center text-slate-400">

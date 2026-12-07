@@ -2740,8 +2740,8 @@ export default function AdminDashboard() {
                   return (
                   <div key={course.id} className="p-6 sm:p-8 flex flex-col md:flex-row items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors gap-6">
                      <div className="flex items-center gap-6 flex-1 min-w-0">
-                        <div className="w-20 h-20 bg-white dark:bg-slate-900 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 relative shrink-0 p-1 flex items-center justify-center">
-                           {course.imageUrl ? <img src={course.imageUrl} className="w-full h-full object-contain" /> : <ImageIcon className="w-6 h-6 text-slate-300 absolute inset-0 m-auto" />}
+                        <div className="w-24 aspect-[16/10] bg-white dark:bg-slate-900 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 relative shrink-0 p-1.5 flex items-center justify-center">
+                           {course.imageUrl ? <img src={course.imageUrl} alt={course.title} referrerPolicy="no-referrer" className="max-w-full max-h-full w-auto h-auto object-contain" /> : <ImageIcon className="w-6 h-6 text-slate-300" />}
                         </div>
                         <div className="min-w-0">
                            <h3 className="text-xl font-black text-slate-900 dark:text-white tracking-tight truncate">{course.title}</h3>
@@ -4923,9 +4923,9 @@ export default function AdminDashboard() {
                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-center bg-slate-50 dark:bg-slate-950/50 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8">
                       <div className="flex flex-col items-center">
                          <div className="relative group">
-                            <div className="w-32 h-32 bg-slate-900 rounded-2xl overflow-hidden border-4 border-white dark:border-slate-800 shadow-lg flex items-center justify-center">
+                            <div className="w-32 aspect-square bg-slate-900 rounded-2xl overflow-hidden border-4 border-white dark:border-slate-800 shadow-lg p-2 flex items-center justify-center">
                                {siteSettings.logoUrl ? (
-                                 <img src={siteSettings.logoUrl} alt="Website Logo" className="w-full h-full object-cover" />
+                                 <img src={siteSettings.logoUrl} alt="Website Logo" referrerPolicy="no-referrer" className="max-w-full max-h-full w-auto h-auto object-contain" />
                                ) : (
                                  <span className="text-2xl font-black text-white tracking-tight">UP</span>
                                )}
@@ -6782,8 +6782,8 @@ function doPost(e) {
               
               <div className="mb-8 flex flex-col items-center">
                  <div className="relative group">
-                    <div className={`${activeTab === 'courses' ? 'w-44 h-32 p-1.5 bg-white dark:bg-slate-900' : 'w-32 h-32 bg-slate-100 dark:bg-slate-800'} rounded-2xl overflow-hidden border-2 border-slate-200 dark:border-slate-700 shadow-inner relative flex items-center justify-center`}>
-                       {editingItem.imageUrl ? <img src={editingItem.imageUrl} className={`w-full h-full ${activeTab === 'courses' ? 'object-contain' : 'object-cover object-top'}`} /> : <ImageIcon className="w-7 h-7 text-slate-400 dark:text-slate-500 absolute inset-0 m-auto" />}
+                    <div className={`${activeTab === 'courses' ? 'w-48 aspect-[16/10] p-2 bg-white dark:bg-slate-900' : 'w-32 aspect-square bg-slate-100 dark:bg-slate-800'} rounded-2xl overflow-hidden border-2 border-slate-200 dark:border-slate-700 shadow-inner relative flex items-center justify-center`}>
+                       {editingItem.imageUrl ? <img src={editingItem.imageUrl} alt={editingItem.title || editingItem.name || 'Preview'} referrerPolicy="no-referrer" className={activeTab === 'courses' ? 'max-w-full max-h-full w-auto h-auto object-contain' : 'w-full h-full object-cover object-top'} /> : <ImageIcon className="w-7 h-7 text-slate-400 dark:text-slate-500" />}
                     </div>
                     <label className="absolute -bottom-2 -right-2 p-2.5 bg-blue-600 text-white rounded-xl cursor-pointer shadow-lg hover:bg-blue-700 transition-all">
                        <Camera size={16} />

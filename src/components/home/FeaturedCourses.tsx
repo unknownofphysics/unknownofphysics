@@ -165,18 +165,21 @@ export default function FeaturedCourses() {
               >
                 <div className="flex items-center gap-4 min-w-0">
                   <div
-                    className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 overflow-hidden border ${
+                    className={`w-12 sm:w-14 aspect-square rounded-xl p-1.5 flex items-center justify-center shrink-0 overflow-hidden border ${
                       activeFilter === 'FREE'
                         ? 'bg-white/15 border-white/25 text-white'
                         : 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400'
                     }`}
                   >
-                    {siteSettings.freeFolderLogoUrl ? (
+                    {siteSettings.freeFolderLogoUrl && !brokenImages['folder_free'] ? (
                       <img
                         src={siteSettings.freeFolderLogoUrl}
                         alt="FREE COURSE Logo"
                         referrerPolicy="no-referrer"
-                        className="w-full h-full object-contain p-1"
+                        onError={() =>
+                          setBrokenImages((prev) => ({ ...prev, folder_free: true }))
+                        }
+                        className="max-w-full max-h-full w-auto h-auto object-contain"
                       />
                     ) : activeFilter === 'FREE' ? (
                       <FolderOpen className="w-6 h-6" />
@@ -215,18 +218,21 @@ export default function FeaturedCourses() {
               >
                 <div className="flex items-center gap-4 min-w-0">
                   <div
-                    className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 overflow-hidden border ${
+                    className={`w-12 sm:w-14 aspect-square rounded-xl p-1.5 flex items-center justify-center shrink-0 overflow-hidden border ${
                       activeFilter === 'PAID'
                         ? 'bg-white/15 border-white/25 text-white'
                         : 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400'
                     }`}
                   >
-                    {siteSettings.paidFolderLogoUrl ? (
+                    {siteSettings.paidFolderLogoUrl && !brokenImages['folder_paid'] ? (
                       <img
                         src={siteSettings.paidFolderLogoUrl}
                         alt="PAID COURSE Logo"
                         referrerPolicy="no-referrer"
-                        className="w-full h-full object-contain p-1"
+                        onError={() =>
+                          setBrokenImages((prev) => ({ ...prev, folder_paid: true }))
+                        }
+                        className="max-w-full max-h-full w-auto h-auto object-contain"
                       />
                     ) : activeFilter === 'PAID' ? (
                       <FolderOpen className="w-6 h-6" />
@@ -318,15 +324,17 @@ export default function FeaturedCourses() {
                               referrerPolicy="no-referrer"
                               className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-40 pointer-events-none"
                             />
-                            <img
-                              src={course.imageUrl}
-                              alt={course.title}
-                              referrerPolicy="no-referrer"
-                              onError={() =>
-                                setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
-                              }
-                              className="relative z-10 w-full h-full object-contain group-hover:scale-[1.03] transition-transform duration-300"
-                            />
+                            <div className="relative z-10 w-full h-full p-2 sm:p-2.5 flex items-center justify-center">
+                              <img
+                                src={course.imageUrl}
+                                alt={course.title}
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setBrokenImages((prev) => ({ ...prev, [course.id]: true }))
+                                }
+                                className="max-w-full max-h-full w-auto h-auto object-contain group-hover:scale-[1.02] transition-transform duration-300"
+                              />
+                            </div>
                           </>
                         ) : (
                           <div
