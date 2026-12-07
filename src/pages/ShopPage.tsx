@@ -343,7 +343,7 @@ export default function ShopPage() {
           quantity: checkoutFormat === 'EBOOK' ? 1 : quantity,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       setPromoState({
         applied: true,
         valid: Boolean(data?.valid),
@@ -411,7 +411,7 @@ export default function ShopPage() {
           shippingAddress: checkoutFormat === 'HARD_COPY' ? shippingAddress : 'Digital E-Book Delivery',
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setOrderError(data?.error || 'অর্ডার সাবমিট করা যায়নি।');
         setSubmittingOrder(false);
@@ -1501,6 +1501,10 @@ export default function ShopPage() {
                   {orderError}
                 </div>
               )}
+
+              <div className="rounded-xl border border-amber-300/80 dark:border-amber-700/70 bg-amber-50/80 dark:bg-amber-950/30 px-3.5 py-2.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                নীতিমালা: ডিজিটাল E-Book ও কনফার্মকৃত অর্ডারের পেমেন্ট অফেরতযোগ্য (Non-Refundable)।
+              </div>
 
               <div className="flex items-center justify-end gap-3 pt-2">
                 <button

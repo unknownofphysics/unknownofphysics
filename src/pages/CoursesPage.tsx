@@ -50,6 +50,7 @@ interface Course {
   imageUrl?: string;
   description?: string;
   accessDurationDays?: number | null;
+  instructorIds?: string[];
 }
 
 type ServerEnrollmentStatus = 'ACTIVE' | 'EXPIRED' | 'REFUNDED' | 'REVOKED';
@@ -732,6 +733,11 @@ export default function CoursesPage() {
                               courseType={course.courseType}
                               variant="card"
                             />
+                            {folderType === 'PAID' && (
+                              <p className="text-[10px] font-bold text-amber-600 dark:text-amber-400 mt-0.5">
+                                অফেরতযোগ্য · Non-Refundable
+                              </p>
+                            )}
                           </div>
                         </div>
 
@@ -794,6 +800,14 @@ export default function CoursesPage() {
             title: selectedCourse.title,
             price: selectedCourse.price,
             accessDurationDays: selectedCourse.accessDurationDays,
+            category: selectedCourse.category,
+            duration: selectedCourse.duration,
+            originalPrice: selectedCourse.originalPrice,
+            discountPercent: selectedCourse.discountPercent,
+            courseType: selectedCourse.courseType,
+            description: selectedCourse.description,
+            imageUrl: selectedCourse.imageUrl,
+            instructorIds: selectedCourse.instructorIds,
           }}
           onSuccess={async () => {
             setIsPaymentModalOpen(false);

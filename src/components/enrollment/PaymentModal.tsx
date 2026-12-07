@@ -2,17 +2,12 @@ import React from 'react';
 import { X } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
-import CheckoutCard from './CheckoutCard';
+import CheckoutCard, { CheckoutCourse } from './CheckoutCard';
 
 interface PaymentModalProps {
   isOpen: boolean;
   onClose: () => void;
-  course: {
-    id: string;
-    title: string;
-    price: string;
-    accessDurationDays?: number | null;
-  };
+  course: CheckoutCourse;
   onSuccess?: () => void;
 }
 
@@ -40,7 +35,7 @@ export default function PaymentModal({
           initial={{ opacity: 0, scale: 0.96, y: 12 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.96, y: 12 }}
-          className="relative w-full max-w-lg my-auto z-10"
+          className="relative w-full max-w-2xl my-auto z-10"
         >
           <button
             type="button"

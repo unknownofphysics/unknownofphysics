@@ -27,6 +27,7 @@ import AdminQrScannerPanel from '../components/admin/AdminQrScannerPanel';
 import AdminShopManager from '../components/admin/AdminShopManager';
 import CourseVideoPlayer from '../components/player/CourseVideoPlayer';
 import {
+  AboutUsMemberItem,
   BranchContactItem,
   DEFAULT_SITE_SETTINGS,
   GalleryImageItem,
@@ -65,6 +66,7 @@ interface Course {
   telegramGroupUrl?: string;
   isRecentAnnounced?: boolean;
   createdAt?: string;
+  instructorIds?: string[];
 }
 
 interface GroupVerificationRecord {
@@ -926,6 +928,50 @@ export default function AdminDashboard() {
     }
   };
 
+  const handleAboutUsMemberImageUpload = async (
+    idx: number,
+    file: File | undefined
+  ) => {
+    if (!file) return;
+    let resolvedUrl = '';
+    try {
+      const res = await fetch('/api/courses/upload-gallery-image', {
+        method: 'POST',
+        headers: {
+          ...getAdminHeaders(false),
+          'Content-Type': file.type || 'image/jpeg',
+          'x-file-name': encodeURIComponent(file.name),
+        },
+        credentials: 'same-origin',
+        body: file,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && (data.imageUrl || data.url)) {
+        resolvedUrl = data.imageUrl || data.url;
+      }
+    } catch {
+      // Fallback cleanly to data URL
+    }
+
+    if (!resolvedUrl) {
+      resolvedUrl = await readFileAsDataUrl(file).catch(() => '');
+    }
+    if (!resolvedUrl) {
+      showToast('সদস্যের ছবি আপলোড করা যায়নি।');
+      return;
+    }
+
+    setSiteSettings((prev) => {
+      const list: AboutUsMemberItem[] = Array.isArray(prev.aboutUsMembers)
+        ? [...prev.aboutUsMembers]
+        : [];
+      if (!list[idx]) return prev;
+      list[idx] = { ...list[idx], imageUrl: resolvedUrl };
+      return { ...prev, aboutUsMembers: list };
+    });
+    showToast('ABOUT US সদস্যের ছবি সেট হয়েছে (Save Configurations চাপুন)।');
+  };
+
   const handleCategoryLogoFileUpload = async (
     catId: CourseCategoryId,
     file: File | undefined
@@ -1020,6 +1066,15 @@ export default function AdminDashboard() {
       telegramGroupUrl: sanitizeExternalUrl(editingItem.telegramGroupUrl) || '',
       isRecentAnnounced: editingItem.isRecentAnnounced !== false,
       createdAt: editingItem.createdAt || new Date().toISOString(),
+      instructorIds: Array.isArray(editingItem.instructorIds)
+        ? Array.from(
+            new Set(
+              editingItem.instructorIds
+                .map((id: any) => String(id || '').trim())
+                .filter(Boolean)
+            )
+          )
+        : [],
     };
     let updated: Course[];
     if (normalizedCourse.id) {
@@ -2561,6 +2616,7 @@ export default function AdminDashboard() {
                       fbGroupUrl: '',
                       telegramGroupUrl: '',
                       isRecentAnnounced: true,
+                      instructorIds: [],
                     })
                   }
                   className="flex items-center gap-2 bg-blue-600 text-white px-5 py-3 rounded-xl font-bold hover:bg-blue-700 transition-all text-xs tracking-wide whitespace-nowrap shrink-0"
@@ -5403,6 +5459,300 @@ export default function AdminDashboard() {
                      )}
                    </div>
 
+                   {/* About Page Team Manager (Founder, Developer, Incharge, Shareholder & Custom Roles - /about) */}
+                   <div className="p-6 rounded-3xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 space-y-5">
+                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                       <div>
+                         <h4 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+                           <Users className="w-5 h-5 text-indigo-600" /> About Page Team Members (Founder, Developer, Incharge, Shareholder &amp; Others)
+                         </h4>
+                         <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                           হেডার ও ফুটারের &ldquo;About&rdquo; পেজে (/about) Founder, Developer, Incharge, Shareholder সহ যেকোনো টিম সদস্যের নাম, ছবি, পেশা ও বায়ো যোগ করুন।
+                         </p>
+                       </div>
+                       <div className="flex flex-wrap items-center gap-2 shrink-0">
+                         <button
+                           type="button"
+                           onClick={() => {
+                             const current: AboutUsMemberItem[] = Array.isArray(siteSettings.aboutUsMembers)
+                               ? siteSettings.aboutUsMembers
+                               : [];
+                             setSiteSettings({
+                               ...siteSettings,
+                               aboutUsMembers: [
+                                 ...current,
+                                 {
+                                   id: `about-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                                   role: 'Incharge',
+                                   name: '',
+                                   profession: '',
+                                   bio: '',
+                                   imageUrl: '',
+                                 },
+                               ],
+                             });
+                           }}
+                           className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors"
+                         >
+                           <Plus className="w-4 h-4" /> Add Member
+                         </button>
+                       </div>
+                     </div>
+
+                     {Array.isArray(siteSettings.aboutUsMembers) && siteSettings.aboutUsMembers.length > 0 ? (
+                       <div className="space-y-4">
+                         {siteSettings.aboutUsMembers.map((member: AboutUsMemberItem, idx: number) => (
+                           <div
+                             key={member.id || idx}
+                             className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-4"
+                           >
+                             <div className="flex flex-wrap items-center justify-between gap-3">
+                               <div className="flex flex-wrap items-center gap-1.5">
+                                 {['Founder', 'Developer', 'Incharge', 'Shareholder'].map((preset) => (
+                                   <button
+                                     key={preset}
+                                     type="button"
+                                     onClick={() => {
+                                       const next = [...(siteSettings.aboutUsMembers || [])];
+                                       next[idx] = { ...member, role: preset };
+                                       setSiteSettings({ ...siteSettings, aboutUsMembers: next });
+                                     }}
+                                     className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border transition-colors ${
+                                       (member.role || '').trim().toLowerCase() === preset.toLowerCase()
+                                         ? 'bg-indigo-600 border-indigo-600 text-white'
+                                         : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
+                                     }`}
+                                   >
+                                     {preset}
+                                   </button>
+                                 ))}
+                               </div>
+
+                               <div className="flex items-center gap-1.5">
+                                 <button
+                                   type="button"
+                                   disabled={idx === 0}
+                                   aria-label="Move member up"
+                                   onClick={() => {
+                                     if (idx === 0) return;
+                                     const next = [...(siteSettings.aboutUsMembers || [])];
+                                     [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                                     setSiteSettings({ ...siteSettings, aboutUsMembers: next });
+                                   }}
+                                   className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-40"
+                                 >
+                                   <ArrowUp className="w-3.5 h-3.5" />
+                                 </button>
+                                 <button
+                                   type="button"
+                                   disabled={idx === (siteSettings.aboutUsMembers || []).length - 1}
+                                   aria-label="Move member down"
+                                   onClick={() => {
+                                     const next = [...(siteSettings.aboutUsMembers || [])];
+                                     if (idx >= next.length - 1) return;
+                                     [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                                     setSiteSettings({ ...siteSettings, aboutUsMembers: next });
+                                   }}
+                                   className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 disabled:opacity-40"
+                                 >
+                                   <ArrowDown className="w-3.5 h-3.5" />
+                                 </button>
+                                 <button
+                                   type="button"
+                                   aria-label="Delete member"
+                                   onClick={() => {
+                                     const next = (siteSettings.aboutUsMembers || []).filter(
+                                       (_: AboutUsMemberItem, i: number) => i !== idx
+                                     );
+                                     setSiteSettings({ ...siteSettings, aboutUsMembers: next });
+                                   }}
+                                   className="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 hover:bg-rose-100"
+                                 >
+                                   <Trash2 className="w-3.5 h-3.5" />
+                                 </button>
+                               </div>
+                             </div>
+
+                             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+                               <div className="md:col-span-3 flex items-center gap-3">
+                                 <div className="w-16 h-16 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 overflow-hidden flex items-center justify-center shrink-0">
+                                   {member.imageUrl ? (
+                                     <img
+                                       src={member.imageUrl}
+                                       alt={member.name || 'Member'}
+                                       referrerPolicy="no-referrer"
+                                       className="w-full h-full object-cover"
+                                     />
+                                   ) : (
+                                     <User className="w-6 h-6 text-slate-400" />
+                                   )}
+                                 </div>
+                                 <label className="px-3 py-2 rounded-xl bg-slate-900 dark:bg-indigo-600 hover:opacity-90 text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1.5">
+                                   <Camera className="w-3.5 h-3.5" />
+                                   <span>Photo</span>
+                                   <input
+                                     type="file"
+                                     accept="image/*"
+                                     className="hidden"
+                                     onChange={(e) => {
+                                       const file = e.target.files?.[0];
+                                       e.target.value = '';
+                                       handleAboutUsMemberImageUpload(idx, file);
+                                     }}
+                                   />
+                                 </label>
+                               </div>
+
+                               <div className="md:col-span-3 space-y-1">
+                                 <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest px-1">
+                                   Role / Title (Custom)
+                                 </label>
+                                 <input
+                                   type="text"
+                                   placeholder="Founder / Developer / Incharge / Shareholder"
+                                   className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-indigo-600"
+                                   value={member.role || ''}
+                                   onChange={(e) => {
+                                     const next = [...(siteSettings.aboutUsMembers || [])];
+                                     next[idx] = { ...member, role: e.target.value };
+                                     setSiteSettings({ ...siteSettings, aboutUsMembers: next });
+                                   }}
+                                 />
+                               </div>
+
+                               <div className="md:col-span-3 space-y-1">
+                                 <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest px-1">
+                                   Member Name *
+                                 </label>
+                                 <input
+                                   type="text"
+                                   placeholder="Full Name"
+                                   className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-indigo-600"
+                                   value={member.name || ''}
+                                   onChange={(e) => {
+                                     const next = [...(siteSettings.aboutUsMembers || [])];
+                                     next[idx] = { ...member, name: e.target.value };
+                                     setSiteSettings({ ...siteSettings, aboutUsMembers: next });
+                                   }}
+                                 />
+                               </div>
+
+                               <div className="md:col-span-3 space-y-1">
+                                 <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest px-1">
+                                   Profession / Designation
+                                 </label>
+                                 <input
+                                   type="text"
+                                   placeholder="e.g. Senior Physics Lecturer, DU"
+                                   className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs text-slate-900 dark:text-white outline-none focus:border-indigo-600"
+                                   value={member.profession || ''}
+                                   onChange={(e) => {
+                                     const next = [...(siteSettings.aboutUsMembers || [])];
+                                     next[idx] = { ...member, profession: e.target.value };
+                                     setSiteSettings({ ...siteSettings, aboutUsMembers: next });
+                                   }}
+                                 />
+                               </div>
+                             </div>
+
+                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                               <div className="space-y-1">
+                                 <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest px-1">
+                                   Bio / Quote (About Page Card)
+                                 </label>
+                                 <textarea
+                                   rows={2}
+                                   placeholder="সদস্যের সম্পর্কে সংক্ষিপ্ত বায়ো বা বার্তা লিখুন..."
+                                   className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-medium text-xs text-slate-700 dark:text-slate-200 outline-none focus:border-indigo-600"
+                                   value={member.bio || ''}
+                                   onChange={(e) => {
+                                     const next = [...(siteSettings.aboutUsMembers || [])];
+                                     next[idx] = { ...member, bio: e.target.value };
+                                     setSiteSettings({ ...siteSettings, aboutUsMembers: next });
+                                   }}
+                                 />
+                               </div>
+
+                               <div className="space-y-1">
+                                 <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest px-1">
+                                   Or Image URL (Optional)
+                                 </label>
+                                 <input
+                                   type="text"
+                                   placeholder="https://..."
+                                   className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-medium text-xs text-slate-700 dark:text-slate-200 outline-none focus:border-indigo-600"
+                                   value={member.imageUrl || ''}
+                                   onChange={(e) => {
+                                     const next = [...(siteSettings.aboutUsMembers || [])];
+                                     next[idx] = { ...member, imageUrl: e.target.value };
+                                     setSiteSettings({ ...siteSettings, aboutUsMembers: next });
+                                   }}
+                                 />
+                               </div>
+                             </div>
+                           </div>
+                         ))}
+                       </div>
+                     ) : (
+                       <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl px-4 py-3">
+                         এখনো কোনো কাস্টম সদস্য যোগ করা হয়নি। উপরে &ldquo;Add Member&rdquo; বাটনে ক্লিক করে Founder, Developer, Incharge, Shareholder বা কাস্টম পদবির সদস্য যোগ করুন।
+                       </p>
+                     )}
+                   </div>
+
+                   {/* OUR POLICY Editor (Highlighted Multicolor Card in Footer) */}
+                   <div className="p-6 rounded-3xl bg-gradient-to-br from-rose-50/70 via-amber-50/60 to-cyan-50/70 dark:from-slate-900 dark:via-slate-900 dark:to-slate-900 border-2 border-indigo-200/80 dark:border-indigo-700/60 space-y-4">
+                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                       <div>
+                         <h4 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+                           <FileText className="w-5 h-5 text-rose-600" /> OUR POLICY (Website Policy &amp; Rules)
+                         </h4>
+                         <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                           ওয়েবসাইটের সকল নীতিমালা (যেমন: অফেরতযোগ্য কোর্স ফি, প্রাইভেট গ্রুপ ও ব্যবহারের নিয়মাবলি) এখানে লিখে রাখুন। ফুটারে রঙিন হাইলাইট বক্সে সবাই দেখতে পাবে।
+                         </p>
+                       </div>
+                       <button
+                         type="button"
+                         onClick={() => {
+                           saveData('restored_settings', siteSettings);
+                           pushServerCatalog({ settings: siteSettings });
+                           window.dispatchEvent(new Event('uop-settings-updated'));
+                           showToast('ABOUT US এবং OUR POLICY সংরক্ষিত হয়েছে!');
+                         }}
+                         className="px-4 py-2.5 bg-slate-900 dark:bg-blue-600 hover:opacity-95 text-white rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0"
+                       >
+                         <Save className="w-3.5 h-3.5" /> Save Policy &amp; About Us
+                       </button>
+                     </div>
+
+                     <div className="space-y-3">
+                       <div className="space-y-1">
+                         <label className="block text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">
+                           Section Title
+                         </label>
+                         <input
+                           type="text"
+                           placeholder="OUR POLICY"
+                           className="w-full px-4 py-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-black text-sm text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                           value={siteSettings.ourPolicyTitle ?? 'OUR POLICY'}
+                           onChange={(e) => setSiteSettings({ ...siteSettings, ourPolicyTitle: e.target.value })}
+                         />
+                       </div>
+                       <div className="space-y-1">
+                         <label className="block text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest px-1">
+                           Website Policy Details (Each line displays as a highlighted point)
+                         </label>
+                         <textarea
+                           rows={5}
+                           placeholder="১. কোর্স ফি অফেরতযোগ্য (Non-Refundable)..."
+                           className="w-full px-4 py-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-medium text-sm text-slate-900 dark:text-white outline-none focus:border-blue-600 leading-relaxed"
+                           value={siteSettings.ourPolicyText ?? ''}
+                           onChange={(e) => setSiteSettings({ ...siteSettings, ourPolicyText: e.target.value })}
+                         />
+                       </div>
+                     </div>
+                   </div>
+
                    <hr className="border-slate-100 dark:border-slate-800" />
 
                    <h3 className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white flex items-center gap-2.5">
@@ -7061,6 +7411,74 @@ function doPost(e) {
                           </p>
                         </div>
                      </label>
+
+                     <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                        <div className="flex items-center justify-between gap-2 px-1">
+                          <label className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+                            Course Instructors (কোর্সে কারা ক্লাস নিবেন)
+                          </label>
+                          <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                            {Array.isArray(editingItem.instructorIds) ? editingItem.instructorIds.length : 0} Selected
+                          </span>
+                        </div>
+                        {mentors.length === 0 ? (
+                          <p className="text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl p-3">
+                            কোনো ইন্সট্রাক্টর যুক্ত নেই। Mentors ট্যাব থেকে আগে শিক্ষক যোগ করুন।
+                          </p>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
+                            {mentors.map((mentor) => {
+                              const currentIds: string[] = Array.isArray(editingItem.instructorIds)
+                                ? editingItem.instructorIds
+                                : [];
+                              const selected = currentIds.includes(mentor.id);
+                              return (
+                                <button
+                                  key={mentor.id}
+                                  type="button"
+                                  onClick={() => {
+                                    const nextIds = selected
+                                      ? currentIds.filter((id) => id !== mentor.id)
+                                      : [...currentIds, mentor.id];
+                                    setEditingItem({ ...editingItem, instructorIds: nextIds });
+                                  }}
+                                  className={`flex items-center gap-2.5 p-2.5 rounded-xl border text-left transition-colors ${
+                                    selected
+                                      ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-500 text-indigo-900 dark:text-indigo-100'
+                                      : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600'
+                                  }`}
+                                >
+                                  <div className="w-8 h-8 rounded-lg overflow-hidden bg-slate-200 dark:bg-slate-700 shrink-0 flex items-center justify-center text-xs font-bold text-slate-600 dark:text-slate-300">
+                                    {mentor.imageUrl ? (
+                                      <img
+                                        src={mentor.imageUrl}
+                                        alt={mentor.name}
+                                        referrerPolicy="no-referrer"
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <span>{(mentor.name || 'M').trim().slice(0, 1).toUpperCase()}</span>
+                                    )}
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-xs font-bold truncate">{mentor.name}</p>
+                                    <p className="text-[10px] opacity-75 truncate">{mentor.role || 'Instructor'}</p>
+                                  </div>
+                                  <span
+                                    className={`w-4 h-4 rounded-md border flex items-center justify-center text-[10px] font-black shrink-0 ${
+                                      selected
+                                        ? 'bg-indigo-600 border-indigo-600 text-white'
+                                        : 'border-slate-300 dark:border-slate-600 text-transparent'
+                                    }`}
+                                  >
+                                    ✓
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                     </div>
                    </>
                  ) : (
                    <>

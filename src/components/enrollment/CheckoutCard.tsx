@@ -14,7 +14,8 @@ import {
   Wallet,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthProvider';
-import { safeJsonParse, safeSetLocal } from '../../lib/catalogSync';
+import { safeJsonParse, safeSetLocal, sanitizeExternalUrl } from '../../lib/catalogSync';
+import CoursePreEnrollDetails from '../course/CoursePreEnrollDetails';
 
 export type ManualWalletChannel = 'BKASH' | 'NAGAD' | 'ROCKET';
 
@@ -24,6 +25,14 @@ export interface CheckoutCourse {
   title: string;
   price: string | number;
   accessDurationDays?: number | null;
+  category?: string;
+  duration?: string;
+  originalPrice?: string;
+  discountPercent?: number | null;
+  courseType?: 'FREE' | 'PAID';
+  description?: string;
+  imageUrl?: string;
+  instructorIds?: string[];
 }
 
 interface CheckoutCardProps {
@@ -326,8 +335,9 @@ export default function CheckoutCard({
         if (!res.ok) {
           throw new Error(data.error || 'অ্যাক্সেস চালু করা যায়নি।');
         }
-        if (data.GatewayPageURL) {
-          window.location.assign(data.GatewayPageURL);
+        const safeUrl = sanitizeExternalUrl(data.GatewayPageURL);
+        if (safeUrl) {
+          window.location.assign(safeUrl);
           return;
         }
       }
@@ -393,11 +403,12 @@ export default function CheckoutCard({
         return;
       }
 
-      if (!res.ok || !data.GatewayPageURL) {
+      const safeGatewayUrl = sanitizeExternalUrl(data.GatewayPageURL);
+      if (!res.ok || !safeGatewayUrl) {
         throw new Error(data.error || 'SSLCommerz পেমেন্ট সেশন তৈরি করা যায়নি।');
       }
 
-      window.location.assign(data.GatewayPageURL);
+      window.location.assign(safeGatewayUrl);
     } catch (err: any) {
       setErrorMsg(err?.message || 'SSLCommerz পেমেন্ট শুরু করা যায়নি।');
       setSubmitting(false);
@@ -436,11 +447,12 @@ export default function CheckoutCard({
         return;
       }
 
-      if (!res.ok || !data.bkashURL) {
+      const safeBkashUrl = sanitizeExternalUrl(data.bkashURL);
+      if (!res.ok || !safeBkashUrl) {
         throw new Error(data.error || 'bKash পেমেন্ট সেশন তৈরি করা যায়নি।');
       }
 
-      window.location.assign(data.bkashURL);
+      window.location.assign(safeBkashUrl);
     } catch (err: any) {
       setErrorMsg(err?.message || 'bKash পেমেন্ট শুরু করা যায়নি।');
       setSubmitting(false);
@@ -646,6 +658,9 @@ export default function CheckoutCard({
             </div>
           </div>
         </div>
+
+        {/* Pre-Payment Course Details, Course Instructors & Non-Refundable Notice */}
+        <CoursePreEnrollDetails course={course} variant="checkout" />
 
         {/* Coupon Input */}
         {originalPrice > 0 && couponsEnabled && (

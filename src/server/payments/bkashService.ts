@@ -41,6 +41,36 @@ interface TokenCache {
 
 let tokenCache: TokenCache | null = null;
 
+function sanitizeBkashUrl(rawUrl: unknown): string {
+  const value = String(rawUrl || '').trim();
+  if (!value) return '';
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // invalid URL
+  }
+  return '';
+}
+
+async function parseBkashJsonSafe(res: Response, actionLabel: string): Promise<Record<string, any>> {
+  const rawText = await res.text();
+  if (!rawText || !rawText.trim()) {
+    throw new Error(`bKash ${actionLabel} থেকে খালি রেসপন্স পাওয়া গেছে (HTTP ${res.status})।`);
+  }
+  try {
+    const parsed = JSON.parse(rawText);
+    if (parsed && typeof parsed === 'object') {
+      return parsed as Record<string, any>;
+    }
+  } catch {
+    // non-JSON upstream response
+  }
+  throw new Error(`bKash ${actionLabel} গেটওয়ে সাময়িকভাবে অনুপলব্ধ (HTTP ${res.status})।`);
+}
+
 export function getBkashConfig() {
   return resolveEffectiveBkashCredentials();
 }
@@ -59,6 +89,10 @@ export async function grantBkashToken(
   const sig = `${cfg.baseUrl}:${cfg.appKey}:${cfg.username}`;
   const mode: 'live' | 'sandbox-api' = cfg.isSandbox ? 'sandbox-api' : 'live';
   const now = Date.now();
+
+  if (forceRefresh || (tokenCache && tokenCache.sig !== sig)) {
+    tokenCache = null;
+  }
 
   if (!forceRefresh && tokenCache && tokenCache.sig === sig && tokenCache.expiresAt - 60_000 > now) {
     return {
@@ -87,7 +121,7 @@ export async function grantBkashToken(
         signal: AbortSignal.timeout(15_000),
       });
 
-      const refreshData = (await refreshRes.json()) as Record<string, any>;
+      const refreshData = await parseBkashJsonSafe(refreshRes, 'Token Refresh');
       if (refreshRes.ok && refreshData.id_token) {
         const expiresInSec = Number(refreshData.expires_in) || 3600;
         tokenCache = {
@@ -103,7 +137,9 @@ export async function grantBkashToken(
           mode,
         };
       }
+      tokenCache = null;
     } catch {
+      tokenCache = null;
       // Fall through to fresh token grant
     }
   }
@@ -123,8 +159,9 @@ export async function grantBkashToken(
     signal: AbortSignal.timeout(15_000),
   });
 
-  const data = (await res.json()) as Record<string, any>;
+  const data = await parseBkashJsonSafe(res, 'Token Grant');
   if (!res.ok || !data.id_token) {
+    tokenCache = null;
     throw new Error(
       data.statusMessage || data.msg || 'Failed to obtain bKash grant token'
     );
@@ -157,35 +194,45 @@ export async function createBkashPayment(
   }
 
   const merchantInvoiceNumber = `INV-${input.orderId.slice(-10).toUpperCase()}`;
-  const token = await grantBkashToken();
-  const res = await fetch(`${cfg.baseUrl}/tokenized/checkout/create`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      Authorization: token.idToken,
-      'X-App-Key': cfg.appKey,
-    },
-    body: JSON.stringify({
-      mode: '0011',
-      payerReference: input.payerReference,
-      callbackURL: input.callbackURL,
-      amount: input.amount.toFixed(2),
-      currency: 'BDT',
-      intent: 'sale',
-      merchantInvoiceNumber,
-    }),
-    signal: AbortSignal.timeout(20_000),
-  });
 
-  const data = (await res.json()) as Record<string, any>;
-  if (!res.ok || data.statusCode !== '0000' || !data.bkashURL || !data.paymentID) {
+  const invokeCreate = async (forceTokenRefresh: boolean) => {
+    const token = await grantBkashToken(forceTokenRefresh);
+    const res = await fetch(`${cfg.baseUrl}/tokenized/checkout/create`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: token.idToken,
+        'X-App-Key': cfg.appKey,
+      },
+      body: JSON.stringify({
+        mode: '0011',
+        payerReference: input.payerReference,
+        callbackURL: input.callbackURL,
+        amount: input.amount.toFixed(2),
+        currency: 'BDT',
+        intent: 'sale',
+        merchantInvoiceNumber,
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    return { res, data: await parseBkashJsonSafe(res, 'Create Payment') };
+  };
+
+  let { res, data } = await invokeCreate(false);
+  if (res.status === 401) {
+    tokenCache = null;
+    ({ res, data } = await invokeCreate(true));
+  }
+
+  const safeBkashUrl = sanitizeBkashUrl(data.bkashURL);
+  if (!res.ok || data.statusCode !== '0000' || !safeBkashUrl || !data.paymentID) {
     throw new Error(data.statusMessage || 'bKash create payment failed');
   }
 
   return {
     paymentID: String(data.paymentID),
-    bkashURL: String(data.bkashURL),
+    bkashURL: safeBkashUrl,
     merchantInvoiceNumber: String(data.merchantInvoiceNumber || merchantInvoiceNumber),
     mode: cfg.isSandbox ? 'sandbox-api' : 'live',
   };
@@ -215,7 +262,24 @@ export async function executeBkashPayment(
       body: JSON.stringify({ paymentID }),
       signal: AbortSignal.timeout(30_000),
     });
-    data = (await res.json()) as Record<string, any>;
+    if (res.status === 401) {
+      tokenCache = null;
+      const freshToken = await grantBkashToken(true);
+      const retryRes = await fetch(`${cfg.baseUrl}/tokenized/checkout/execute`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: freshToken.idToken,
+          'X-App-Key': cfg.appKey,
+        },
+        body: JSON.stringify({ paymentID }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      data = await parseBkashJsonSafe(retryRes, 'Execute Payment');
+    } else {
+      data = await parseBkashJsonSafe(res, 'Execute Payment');
+    }
   } catch {
     const queryRes = await fetch(`${cfg.baseUrl}/tokenized/checkout/payment/status`, {
       method: 'POST',
@@ -228,7 +292,7 @@ export async function executeBkashPayment(
       body: JSON.stringify({ paymentID }),
       signal: AbortSignal.timeout(15_000),
     });
-    data = (await queryRes.json()) as Record<string, any>;
+    data = await parseBkashJsonSafe(queryRes, 'Payment Status Query');
   }
 
   if (data.statusCode !== '0000' || data.transactionStatus !== 'Completed') {

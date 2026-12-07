@@ -376,13 +376,20 @@ export default function FeaturedCourses() {
                         </div>
 
                         <div className="mt-auto pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">
-                          <CoursePriceDisplay
-                            price={course.price}
-                            originalPrice={course.originalPrice}
-                            discountPercent={course.discountPercent}
-                            courseType={course.courseType}
-                            variant="card"
-                          />
+                          <div>
+                            <CoursePriceDisplay
+                              price={course.price}
+                              originalPrice={course.originalPrice}
+                              discountPercent={course.discountPercent}
+                              courseType={course.courseType}
+                              variant="card"
+                            />
+                            {!isFree && (
+                              <p className="text-[10px] font-bold text-amber-600 dark:text-amber-400 mt-0.5">
+                                অফেরতযোগ্য · Non-Refundable
+                              </p>
+                            )}
+                          </div>
 
                           <button
                             type="button"

@@ -14,6 +14,7 @@ import CourseGroupAccessCard, {
   CourseGroupAccessData,
 } from '../components/enrollment/CourseGroupAccessCard';
 import CoursePriceDisplay from '../components/course/CoursePriceDisplay';
+import CoursePreEnrollDetails from '../components/course/CoursePreEnrollDetails';
 import {
   PlayCircle,
   Lock,
@@ -53,10 +54,15 @@ interface Course {
   id: string;
   title: string;
   category: string;
+  duration?: string;
   price?: string;
   originalPrice?: string;
   discountPercent?: number | null;
+  courseType?: 'FREE' | 'PAID';
+  description?: string;
+  imageUrl?: string;
   accessDurationDays?: number | null;
+  instructorIds?: string[];
 }
 
 interface Subject {
@@ -791,66 +797,76 @@ export default function CoursePlayerPage() {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col">
         <Navbar />
-        <main className="flex-1 flex items-center justify-center p-6">
-          <div className="max-w-xl w-full bg-white dark:bg-slate-900 p-10 md:p-12 rounded-3xl shadow-sm border border-slate-200 dark:border-slate-800 text-center">
-            <div
-              className={`w-20 h-20 rounded-2xl flex items-center justify-center mx-auto mb-6 text-white ${
-                isRefunded || isRevoked
-                  ? 'bg-red-600'
-                  : isExpired
-                  ? 'bg-amber-600'
-                  : 'bg-slate-900 dark:bg-blue-600'
-              }`}
-            >
-              {isRefunded || isRevoked ? (
-                <ShieldAlert className="w-9 h-9 text-white" />
-              ) : isExpired ? (
-                <Clock className="w-9 h-9 text-white" />
-              ) : (
-                <Lock className="w-9 h-9 text-blue-400 dark:text-white" />
+        <main className="flex-1 flex items-center justify-center p-4 sm:p-6 py-10">
+          <div className="max-w-3xl w-full bg-white dark:bg-slate-900 p-6 sm:p-10 rounded-3xl shadow-sm border border-slate-200 dark:border-slate-800 text-center space-y-6">
+            <div>
+              <div
+                className={`w-20 h-20 rounded-2xl flex items-center justify-center mx-auto mb-5 text-white ${
+                  isRefunded || isRevoked
+                    ? 'bg-red-600'
+                    : isExpired
+                    ? 'bg-amber-600'
+                    : 'bg-slate-900 dark:bg-blue-600'
+                }`}
+              >
+                {isRefunded || isRevoked ? (
+                  <ShieldAlert className="w-9 h-9 text-white" />
+                ) : isExpired ? (
+                  <Clock className="w-9 h-9 text-white" />
+                ) : (
+                  <Lock className="w-9 h-9 text-blue-400 dark:text-white" />
+                )}
+              </div>
+
+              <p
+                className={`text-xs font-bold mb-2.5 ${
+                  isRefunded || isRevoked
+                    ? 'text-red-600 dark:text-red-400'
+                    : isExpired
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-blue-600 dark:text-blue-400'
+                }`}
+              >
+                {lockBadgeText}
+              </p>
+
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight mb-3">
+                {lockHeading}
+              </h2>
+
+              <p className="text-slate-600 dark:text-slate-300 text-sm md:text-base max-w-xl mx-auto leading-relaxed mb-4">
+                {lockDescription}
+              </p>
+
+              {course && parseCoursePriceValue(course.price) > 0 && (
+                <div className="mb-3">
+                  <CoursePriceDisplay
+                    price={course.price}
+                    originalPrice={course.originalPrice}
+                    discountPercent={course.discountPercent}
+                    courseType={course.courseType}
+                    variant="detail"
+                  />
+                </div>
+              )}
+
+              {lockedClassCount > 0 && (
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400 flex items-center justify-center gap-2">
+                  <Lock className="w-3.5 h-3.5 text-amber-600" />
+                  {lockedClassCount} টি প্রাইভেট ক্লাস ও লেকচার শিট লক করা আছে
+                </p>
               )}
             </div>
 
-            <p
-              className={`text-xs font-bold mb-3 ${
-                isRefunded || isRevoked
-                  ? 'text-red-600 dark:text-red-400'
-                  : isExpired
-                  ? 'text-amber-600 dark:text-amber-400'
-                  : 'text-blue-600 dark:text-blue-400'
-              }`}
-            >
-              {lockBadgeText}
-            </p>
-
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight mb-3">
-              {lockHeading}
-            </h2>
-
-            <p className="text-slate-600 dark:text-slate-300 text-sm md:text-base max-w-md mx-auto leading-relaxed mb-5">
-              {lockDescription}
-            </p>
-
-            {course && parseCoursePriceValue(course.price) > 0 && (
-              <div className="mb-6">
-                <CoursePriceDisplay
-                  price={course.price}
-                  originalPrice={course.originalPrice}
-                  discountPercent={course.discountPercent}
-                  courseType={course.courseType}
-                  variant="detail"
-                />
-              </div>
+            {course && (
+              <CoursePreEnrollDetails
+                course={course}
+                lockedClassCount={lockedClassCount}
+                variant="page"
+              />
             )}
 
-            {lockedClassCount > 0 && (
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-7 flex items-center justify-center gap-2">
-                <Lock className="w-3.5 h-3.5 text-amber-600" />
-                {lockedClassCount} টি প্রাইভেট ক্লাস ও লেকচার শিট লক করা আছে
-              </p>
-            )}
-
-            <div className="space-y-3">
+            <div className="space-y-3 pt-1">
               <button
                 onClick={handleEnroll}
                 disabled={enrolling}
@@ -881,7 +897,7 @@ export default function CoursePlayerPage() {
               </button>
             </div>
 
-            <div className="mt-8 pt-6 border-t border-slate-100 dark:border-slate-800 flex items-center justify-center gap-2 text-slate-500 dark:text-slate-400 text-xs font-medium">
+            <div className="pt-5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-center gap-2 text-slate-500 dark:text-slate-400 text-xs font-medium">
               <CheckCircle2 className="w-4 h-4 text-emerald-600" />
               <span>অটোমেটিক অ্যাক্সেস কন্ট্রোল · অ্যাডমিন অনুমোদনের প্রয়োজন নেই</span>
             </div>
@@ -898,6 +914,14 @@ export default function CoursePlayerPage() {
               title: course.title,
               price: course.price || '0',
               accessDurationDays: course.accessDurationDays,
+              category: course.category,
+              duration: course.duration,
+              originalPrice: course.originalPrice,
+              discountPercent: course.discountPercent,
+              courseType: course.courseType,
+              description: course.description,
+              imageUrl: course.imageUrl,
+              instructorIds: course.instructorIds,
             }}
             onSuccess={async () => {
               setIsPaymentModalOpen(false);

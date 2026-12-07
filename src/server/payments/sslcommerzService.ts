@@ -32,6 +32,41 @@ export interface SslCommerzValidationResult {
   rawPayload: Record<string, unknown>;
 }
 
+function sanitizeGatewayRedirectUrl(rawUrl: unknown): string {
+  const value = String(rawUrl || '').trim();
+  if (!value) return '';
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // invalid URL
+  }
+  return '';
+}
+
+async function parseGatewayJsonSafe(res: Response, label: string): Promise<Record<string, any>> {
+  const rawText = await res.text();
+  if (!rawText || !rawText.trim()) {
+    throw new Error(`${label} থেকে খালি রেসপন্স পাওয়া গেছে (HTTP ${res.status})।`);
+  }
+  try {
+    const parsed = JSON.parse(rawText);
+    if (parsed && typeof parsed === 'object') {
+      return parsed as Record<string, any>;
+    }
+  } catch {
+    // Gateway returned HTML or plain text (e.g. 502/504)
+  }
+  throw new Error(`${label} গেটওয়ে সাময়িকভাবে অনুপলব্ধ (HTTP ${res.status})। কিছুক্ষণ পর আবার চেষ্টা করুন।`);
+}
+
+function normalizeCustomerPhone(rawPhone: string): string {
+  const cleaned = String(rawPhone || '').replace(/[^0-9+]/g, '').slice(0, 18);
+  return cleaned.length >= 6 ? cleaned : '01700000000';
+}
+
 export function getSslCommerzConfig() {
   return resolveEffectiveSslCredentials();
 }
@@ -58,7 +93,7 @@ export async function initSslCommerzSession(
     cancel_url: `${input.origin}/api/payments/sslcommerz/cancel`,
     ipn_url: `${input.origin}/api/payments/sslcommerz/ipn`,
     shipping_method: 'NO',
-    product_name: input.courseTitle.slice(0, 200),
+    product_name: input.courseTitle.slice(0, 200) || 'Course Enrollment',
     product_category: input.courseCategory || 'Education',
     product_profile: 'non-physical-goods',
     cus_name: input.customerName || 'Student',
@@ -67,7 +102,7 @@ export async function initSslCommerzSession(
     cus_city: 'Dhaka',
     cus_postcode: '1200',
     cus_country: 'Bangladesh',
-    cus_phone: input.customerPhone || '01700000000',
+    cus_phone: normalizeCustomerPhone(input.customerPhone),
     value_a: input.orderId,
   });
 
@@ -80,13 +115,14 @@ export async function initSslCommerzSession(
     signal: AbortSignal.timeout(20_000),
   });
 
-  const data = (await res.json()) as Record<string, any>;
-  if (!res.ok || data.status !== 'SUCCESS' || !data.GatewayPageURL) {
+  const data = await parseGatewayJsonSafe(res, 'SSLCommerz');
+  const safeRedirectUrl = sanitizeGatewayRedirectUrl(data.GatewayPageURL);
+  if (!res.ok || data.status !== 'SUCCESS' || !safeRedirectUrl) {
     throw new Error(data.failedreason || 'SSLCommerz session initialization failed');
   }
 
   return {
-    GatewayPageURL: String(data.GatewayPageURL),
+    GatewayPageURL: safeRedirectUrl,
     sessionkey: String(data.sessionkey || ''),
     mode: cfg.isSandbox ? 'sandbox-api' : 'live',
   };
@@ -134,7 +170,7 @@ export async function validateSslCommerzPayment(
     method: 'GET',
     signal: AbortSignal.timeout(20_000),
   });
-  const data = (await res.json()) as Record<string, any>;
+  const data = await parseGatewayJsonSafe(res, 'SSLCommerz Validator');
 
   const status = String(data.status || '').toUpperCase();
   const valid = status === 'VALID' || status === 'VALIDATED';
@@ -198,8 +234,9 @@ export async function testSslCommerzConnection(): Promise<{
       body: form.toString(),
       signal: AbortSignal.timeout(15_000),
     });
-    const data = (await res.json()) as Record<string, any>;
-    if (res.ok && data.status === 'SUCCESS' && data.GatewayPageURL) {
+    const data = await parseGatewayJsonSafe(res, 'SSLCommerz');
+    const safeUrl = sanitizeGatewayRedirectUrl(data.GatewayPageURL);
+    if (res.ok && data.status === 'SUCCESS' && safeUrl) {
       return {
         ok: true,
         mode: cfg.isSandbox ? 'sandbox-api' : 'live',

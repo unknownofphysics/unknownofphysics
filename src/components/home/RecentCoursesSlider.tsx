@@ -460,13 +460,20 @@ export default function RecentCoursesSlider() {
                     </div>
 
                     <div className="mt-auto pt-4 mt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
-                      <CoursePriceDisplay
-                        price={course.price}
-                        originalPrice={course.originalPrice}
-                        discountPercent={course.discountPercent}
-                        courseType={course.courseType}
-                        variant="card"
-                      />
+                      <div>
+                        <CoursePriceDisplay
+                          price={course.price}
+                          originalPrice={course.originalPrice}
+                          discountPercent={course.discountPercent}
+                          courseType={course.courseType}
+                          variant="card"
+                        />
+                        {!isFree && (
+                          <p className="text-[10px] font-bold text-amber-600 dark:text-amber-400 mt-0.5">
+                            অফেরতযোগ্য · Non-Refundable
+                          </p>
+                        )}
+                      </div>
                       <span className="px-4 py-2 rounded-xl bg-rose-600 group-hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0">
                         <span>বিস্তারিত</span>
                         <MoveRight className="w-3.5 h-3.5" />

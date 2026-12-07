@@ -103,6 +103,7 @@ export interface CourseCatalogItem {
   fbGroupUrl?: string;
   telegramGroupUrl?: string;
   isRecentAnnounced?: boolean;
+  instructorIds?: string[];
 }
 
 export interface MentorCatalogItem {
@@ -120,6 +121,15 @@ export interface GalleryImageItem {
   url: string;
   caption?: string;
   createdAt?: string;
+}
+
+export interface AboutUsMemberItem {
+  id: string;
+  role: string;
+  name: string;
+  profession: string;
+  bio?: string;
+  imageUrl?: string;
 }
 
 export interface SiteSettingsRecord {
@@ -142,6 +152,10 @@ export interface SiteSettingsRecord {
   officialFbGroupUrl?: string;
   officialTelegramGroupUrl?: string;
   officialWhatsappNumber?: string;
+  aboutUsMembers?: AboutUsMemberItem[];
+  ourPolicyTitle?: string;
+  ourPolicyText?: string;
+  [key: string]: unknown;
 }
 
 interface CurriculumState {

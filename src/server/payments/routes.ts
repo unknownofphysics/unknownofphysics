@@ -264,9 +264,17 @@ export function createPaymentsRouter() {
       enrollment = getEnrollmentByUserAndCourse(order.userId, order.courseId);
     }
     const auditLogs = getOrderAuditLogs(order.id);
+    const { rawGatewayPayload: _omitRawPayload, ...safeMeta } = (order.metadata || {}) as Record<
+      string,
+      unknown
+    >;
+    const sanitizedOrder = {
+      ...order,
+      metadata: safeMeta,
+    };
 
     return res.json({
-      order,
+      order: sanitizedOrder,
       enrollment: enrollment ? enrichEnrollmentRecord(enrollment, [order]) : null,
       auditLogs,
     });
@@ -1193,13 +1201,26 @@ export function createPaymentsRouter() {
         order.id
       )}`;
 
-      const bkashResult = await createBkashPayment({
-        orderId: order.id,
-        amount: pricing.payableAmount,
-        payerReference: String(payerReference || userId),
-        callbackURL,
-        origin,
-      });
+      let bkashResult: Awaited<ReturnType<typeof createBkashPayment>>;
+      try {
+        bkashResult = await createBkashPayment({
+          orderId: order.id,
+          amount: pricing.payableAmount,
+          payerReference: String(payerReference || userId),
+          callbackURL,
+          origin,
+        });
+      } catch (gatewayErr: any) {
+        await markOrderFailedOrCancelled(
+          order.id,
+          'FAILED',
+          gatewayErr?.message || 'bKash payment session initialization failed'
+        );
+        await flushCloudSyncNow();
+        return res.status(502).json({
+          error: gatewayErr?.message || 'Failed to initiate bKash payment',
+        });
+      }
 
       await runAtomicTransaction((state) => {
         const stored = state.paymentOrders.find((o) => o.id === order.id);
@@ -1315,6 +1336,7 @@ export function createPaymentsRouter() {
         `bKash callback status: ${status || 'unknown'}`,
         { paymentID, status }
       );
+      await flushCloudSyncNow();
       return res.redirect(
         `/payment/fail?orderId=${encodeURIComponent(order.id)}&reason=${encodeURIComponent(
           status || 'failed'
@@ -1486,17 +1508,30 @@ export function createPaymentsRouter() {
 
       const origin = getAppOrigin(req);
       const student = findStudentById(String(userId));
-      const session = await initSslCommerzSession({
-        orderId: order.id,
-        tranId,
-        amount: pricing.payableAmount,
-        courseTitle: course.title,
-        courseCategory: course.category,
-        customerName: String(customerName || student?.full_name || 'Student'),
-        customerEmail: String(customerEmail || student?.email || 'student@uop.edu'),
-        customerPhone: String(customerPhone || student?.phone || '01700000000'),
-        origin,
-      });
+      let session: Awaited<ReturnType<typeof initSslCommerzSession>>;
+      try {
+        session = await initSslCommerzSession({
+          orderId: order.id,
+          tranId,
+          amount: pricing.payableAmount,
+          courseTitle: course.title,
+          courseCategory: course.category,
+          customerName: String(customerName || student?.full_name || 'Student'),
+          customerEmail: String(customerEmail || student?.email || 'student@uop.edu'),
+          customerPhone: String(customerPhone || student?.phone || '01700000000'),
+          origin,
+        });
+      } catch (gatewayErr: any) {
+        await markOrderFailedOrCancelled(
+          order.id,
+          'FAILED',
+          gatewayErr?.message || 'SSLCommerz session initialization failed'
+        );
+        await flushCloudSyncNow();
+        return res.status(502).json({
+          error: gatewayErr?.message || 'Failed to initialize SSLCommerz payment',
+        });
+      }
 
       await flushCloudSyncNow();
 

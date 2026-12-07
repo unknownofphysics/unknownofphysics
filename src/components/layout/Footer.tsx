@@ -8,6 +8,11 @@ import {
   Phone,
   FileCheck2,
   Building2,
+  ShieldCheck,
+  Landmark,
+  CreditCard,
+  Lock,
+  ChevronDown,
 } from 'lucide-react';
 import {
   BranchContactItem,
@@ -18,11 +23,20 @@ import ThemeSwitcher from '../theme/ThemeSwitcher';
 
 const SECRET_ADMIN_PATH = '/uop-vault-9x7k';
 
+const POLICY_ACCENTS = [
+  'border-l-rose-400 text-rose-200',
+  'border-l-amber-400 text-amber-200',
+  'border-l-emerald-400 text-emerald-200',
+  'border-l-cyan-400 text-cyan-200',
+  'border-l-violet-400 text-violet-200',
+];
+
 export default function Footer() {
   const [siteSettings, setSiteSettings] = useState(DEFAULT_SITE_SETTINGS);
   const [logoError, setLogoError] = useState(false);
   const [ownerImgError, setOwnerImgError] = useState(false);
   const [devImgError, setDevImgError] = useState(false);
+  const [isPolicyOpen, setIsPolicyOpen] = useState(false);
   const navigate = useNavigate();
   const tapCountRef = useRef(0);
   const tapTimerRef = useRef<number | null>(null);
@@ -75,6 +89,13 @@ export default function Footer() {
     siteSettings.logoUrl.trim() !== '/logo.png'
       ? siteSettings.logoUrl.trim()
       : '';
+
+  const policyLines = String(
+    siteSettings.ourPolicyText ?? DEFAULT_SITE_SETTINGS.ourPolicyText
+  )
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
 
   return (
     <footer className="bg-slate-950 text-slate-400 border-t border-slate-800">
@@ -344,6 +365,170 @@ export default function Footer() {
             );
           })()}
         </div>
+
+        {/* Highlighted Multicolor OUR POLICY Section (Click to Reveal Policies) */}
+        {policyLines.length > 0 && (
+          <section aria-label="OUR POLICY" className="relative">
+            <div className="rounded-3xl p-[2px] bg-[linear-gradient(120deg,#f43f5e,#f59e0b,#10b981,#06b6d4,#6366f1,#ec4899)] shadow-xl shadow-indigo-500/10">
+              <div className="relative rounded-[calc(1.5rem-2px)] bg-slate-950/95 px-5 py-5 sm:px-8 sm:py-6 overflow-hidden">
+                {/* Multi-color ambient spectrum glow behind content */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-24 -left-16 w-72 h-72 rounded-full bg-rose-500/15 blur-3xl"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -top-20 right-1/4 w-72 h-72 rounded-full bg-emerald-400/15 blur-3xl"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-24 -right-12 w-72 h-72 rounded-full bg-cyan-500/15 blur-3xl"
+                />
+
+                <div className="relative z-10 space-y-4">
+                  <button
+                    type="button"
+                    onClick={() => setIsPolicyOpen((prev) => !prev)}
+                    aria-expanded={isPolicyOpen}
+                    className={`w-full text-left flex flex-wrap items-center justify-between gap-3 cursor-pointer focus:outline-none group ${
+                      isPolicyOpen ? 'pb-3 border-b border-white/10' : ''
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-[linear-gradient(135deg,#f43f5e,#f59e0b,#10b981,#06b6d4,#8b5cf6)] p-[1.5px] shrink-0">
+                        <div className="w-full h-full rounded-[10px] bg-slate-950 flex items-center justify-center text-amber-300">
+                          <ShieldCheck className="w-5 h-5" />
+                        </div>
+                      </div>
+                      <div>
+                        <h4 className="text-base sm:text-lg font-black uppercase tracking-[0.2em] bg-[linear-gradient(90deg,#fda4af,#fcd34d,#6ee7b7,#67e8f9,#c4b5fd)] bg-clip-text text-transparent">
+                          {siteSettings.ourPolicyTitle?.trim() || 'OUR POLICY'}
+                        </h4>
+                        <p className="text-[11px] font-semibold text-slate-300">
+                          Unknown Of Physics &middot; Official Terms, Refund &amp; Academic Rules
+                        </p>
+                      </div>
+                    </div>
+
+                    <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/[0.06] border border-white/15 group-hover:border-white/30 text-[11px] font-bold text-slate-200 transition-colors">
+                      <span>{isPolicyOpen ? 'নীতিমালা বন্ধ করুন' : `নীতিমালা দেখুন (${policyLines.length})`}</span>
+                      <ChevronDown
+                        className={`w-4 h-4 text-amber-300 transition-transform duration-200 ${
+                          isPolicyOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </span>
+                  </button>
+
+                  {isPolicyOpen && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {policyLines.map((line, i) => {
+                        const accent = POLICY_ACCENTS[i % POLICY_ACCENTS.length];
+                        return (
+                          <div
+                            key={i}
+                            className={`rounded-xl bg-white/[0.04] border border-white/10 border-l-4 ${accent} px-4 py-3 text-xs sm:text-sm font-medium leading-relaxed text-slate-100`}
+                          >
+                            {line}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Payment Gateway Partner Strip (Compact: SSLCommerz, bKash, Nagad, Rocket, Upay, Cards, Bank, ATM) */}
+        <section
+          aria-label="Accepted Payment Gateways"
+          className="rounded-2xl bg-slate-900/50 border border-slate-800/90 px-4 py-3 sm:px-5 flex flex-col lg:flex-row items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-300 shrink-0">
+            <Lock className="w-3 h-3 text-emerald-400" />
+            <span className="uppercase tracking-wider text-[10px]">Verified Payment Gateways</span>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            {/* SSLCommerz */}
+            <div className="h-6 px-2 rounded-md bg-white border border-slate-200 flex items-center gap-1 shadow-xs">
+              <svg viewBox="0 0 24 24" className="w-3 h-3 shrink-0" aria-hidden="true">
+                <rect width="24" height="24" rx="5" fill="#1D4ED8" />
+                <path d="M7 12.5l3.2 3.2L17.5 8.5" stroke="#fff" strokeWidth="2.4" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <span className="text-[10px] font-black tracking-tight text-slate-900">
+                SSL<span className="text-blue-700">Commerz</span>
+              </span>
+            </div>
+
+            {/* bKash */}
+            <div className="h-6 px-2 rounded-md bg-white border border-slate-200 flex items-center gap-1 shadow-xs">
+              <svg viewBox="0 0 24 24" className="w-3 h-3 shrink-0" aria-hidden="true">
+                <polygon points="4,4 14,9 10,16" fill="#E2136E" />
+                <polygon points="14,9 20,7 16,15" fill="#B50D57" />
+                <polygon points="10,16 16,15 12,21" fill="#E2136E" />
+              </svg>
+              <span className="text-[10px] font-black text-[#E2136E]">bKash</span>
+            </div>
+
+            {/* Nagad */}
+            <div className="h-6 px-2 rounded-md bg-white border border-slate-200 flex items-center gap-1 shadow-xs">
+              <svg viewBox="0 0 24 24" className="w-3 h-3 shrink-0" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" fill="#F26522" />
+                <path d="M9 15c1-4 4-6 6-6-1 3-3 5-6 6z" fill="#fff" />
+              </svg>
+              <span className="text-[10px] font-black text-[#F26522]">Nagad</span>
+            </div>
+
+            {/* Rocket */}
+            <div className="h-6 px-2 rounded-md bg-white border border-slate-200 flex items-center gap-1 shadow-xs">
+              <svg viewBox="0 0 24 24" className="w-3 h-3 shrink-0" aria-hidden="true">
+                <rect width="24" height="24" rx="5" fill="#8C3494" />
+                <path d="M12 5l4 7-4 7-4-7z" fill="#fff" />
+              </svg>
+              <span className="text-[10px] font-black text-[#8C3494]">Rocket</span>
+            </div>
+
+            {/* Upay */}
+            <div className="h-6 px-2 rounded-md bg-white border border-slate-200 flex items-center gap-1 shadow-xs">
+              <svg viewBox="0 0 24 24" className="w-3 h-3 shrink-0" aria-hidden="true">
+                <rect width="24" height="24" rx="5" fill="#003399" />
+                <circle cx="12" cy="12" r="5" fill="#FFD100" />
+              </svg>
+              <span className="text-[10px] font-black text-[#003399]">upay</span>
+            </div>
+
+            {/* VISA */}
+            <div className="h-6 px-2 rounded-md bg-white border border-slate-200 flex items-center shadow-xs">
+              <span className="text-[10px] font-black italic tracking-tight text-[#1A1F71]">
+                VISA
+              </span>
+            </div>
+
+            {/* Mastercard */}
+            <div className="h-6 px-2 rounded-md bg-white border border-slate-200 flex items-center gap-1 shadow-xs">
+              <svg viewBox="0 0 28 18" className="w-4 h-2.5 shrink-0" aria-hidden="true">
+                <circle cx="10" cy="9" r="7" fill="#EB001B" />
+                <circle cx="18" cy="9" r="7" fill="#F79E1B" fillOpacity="0.9" />
+              </svg>
+              <span className="text-[9px] font-extrabold text-slate-800">Mastercard</span>
+            </div>
+
+            {/* Bank */}
+            <div className="h-6 px-2 rounded-md bg-slate-800 border border-slate-700 flex items-center gap-1 text-slate-100">
+              <Landmark className="w-3 h-3 text-cyan-400 shrink-0" />
+              <span className="text-[10px] font-extrabold">Bank</span>
+            </div>
+
+            {/* ATM */}
+            <div className="h-6 px-2 rounded-md bg-slate-800 border border-slate-700 flex items-center gap-1 text-slate-100">
+              <CreditCard className="w-3 h-3 text-emerald-400 shrink-0" />
+              <span className="text-[10px] font-extrabold">ATM</span>
+            </div>
+          </div>
+        </section>
 
         {/* Bottom Copyright & Theme Selector */}
         <div className="pt-6 border-t border-slate-800/80 flex flex-col sm:flex-row justify-between items-center gap-4 text-xs text-slate-500">

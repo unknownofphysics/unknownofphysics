@@ -4,7 +4,11 @@ import Footer from '../components/layout/Footer';
 import { motion } from 'motion/react';
 import { Target, Users, Sparkles, Rocket, ArrowRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { DEFAULT_SITE_SETTINGS, loadSettingsSynced } from '../lib/catalogSync';
+import {
+  AboutUsMemberItem,
+  DEFAULT_SITE_SETTINGS,
+  loadSettingsSynced,
+} from '../lib/catalogSync';
 
 export default function AboutPage() {
   const [siteSettings, setSiteSettings] = useState(DEFAULT_SITE_SETTINGS);
@@ -12,13 +16,24 @@ export default function AboutPage() {
 
   useEffect(() => {
     let active = true;
-    loadSettingsSynced().then((settings) => {
-      if (active) setSiteSettings(settings);
-    });
+    const syncSettings = () => {
+      loadSettingsSynced().then((settings) => {
+        if (active) setSiteSettings({ ...DEFAULT_SITE_SETTINGS, ...settings });
+      });
+    };
+    syncSettings();
+    window.addEventListener('uop-settings-updated', syncSettings);
     return () => {
       active = false;
+      window.removeEventListener('uop-settings-updated', syncSettings);
     };
   }, []);
+
+  const customMembers: AboutUsMemberItem[] = Array.isArray(siteSettings.aboutUsMembers)
+    ? siteSettings.aboutUsMembers.filter(
+        (m) => m && (m.name?.trim() || m.role?.trim() || m.profession?.trim() || m.bio?.trim())
+      )
+    : [];
 
   return (
     <div className="min-h-screen bg-white dark:bg-slate-950 flex flex-col transition-colors">
@@ -42,18 +57,21 @@ export default function AboutPage() {
           </p>
         </section>
 
-        {/* Leadership Cards */}
+        {/* Leadership & Team Cards */}
         <section className="py-10 px-4 sm:px-6 lg:px-8 max-w-6xl mx-auto space-y-8 pb-20">
           {/* Founder Card */}
           <div className="bg-slate-900 text-white rounded-2xl p-8 sm:p-12 flex flex-col lg:flex-row items-center gap-10 border border-slate-800">
             <div className="w-56 h-56 sm:w-64 sm:h-64 rounded-2xl overflow-hidden border border-white/15 bg-slate-800 shrink-0">
               <img
-                src={siteSettings.ownerImage}
+                src={
+                  siteSettings.ownerImage ||
+                  `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(siteSettings.ownerName || 'Founder')}`
+                }
                 alt={siteSettings.ownerName}
                 referrerPolicy="no-referrer"
                 onError={(e) => {
                   e.currentTarget.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(
-                    siteSettings.ownerName
+                    siteSettings.ownerName || 'Founder'
                   )}`;
                 }}
                 className="w-full h-full object-cover"
@@ -77,12 +95,15 @@ export default function AboutPage() {
           <div className="bg-slate-50 dark:bg-slate-900 rounded-2xl p-8 sm:p-12 flex flex-col lg:flex-row-reverse items-center gap-10 border border-slate-200 dark:border-slate-800">
             <div className="w-56 h-56 sm:w-64 sm:h-64 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shrink-0">
               <img
-                src={siteSettings.developerImage}
+                src={
+                  siteSettings.developerImage ||
+                  `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(siteSettings.developerName || 'Developer')}`
+                }
                 alt={siteSettings.developerName}
                 referrerPolicy="no-referrer"
                 onError={(e) => {
                   e.currentTarget.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(
-                    siteSettings.developerName
+                    siteSettings.developerName || 'Developer'
                   )}`;
                 }}
                 className="w-full h-full object-cover"
@@ -101,6 +122,79 @@ export default function AboutPage() {
               </p>
             </div>
           </div>
+
+          {/* Admin-Managed Team Members (Founder, Developer, Incharge, Shareholder & Others) */}
+          {customMembers.map((member, index) => {
+            const isDarkCard = index % 2 === 0;
+            const fallbackSeed = encodeURIComponent(member.name || member.role || `member-${index}`);
+            const avatarSrc =
+              member.imageUrl?.trim() ||
+              `https://api.dicebear.com/7.x/avataaars/svg?seed=${fallbackSeed}`;
+
+            return (
+              <div
+                key={member.id || index}
+                className={`rounded-2xl p-8 sm:p-12 flex flex-col ${
+                  isDarkCard ? 'lg:flex-row bg-slate-900 text-white border-slate-800' : 'lg:flex-row-reverse bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+                } items-center gap-10 border`}
+              >
+                <div
+                  className={`w-56 h-56 sm:w-64 sm:h-64 rounded-2xl overflow-hidden border shrink-0 ${
+                    isDarkCard
+                      ? 'border-white/15 bg-slate-800'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800'
+                  }`}
+                >
+                  <img
+                    src={avatarSrc}
+                    alt={member.name || member.role || 'Team Member'}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      e.currentTarget.src = `https://api.dicebear.com/7.x/avataaars/svg?seed=${fallbackSeed}`;
+                    }}
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+
+                <div className="flex-1 text-center lg:text-left">
+                  {member.role && (
+                    <p
+                      className={`text-xs font-bold uppercase tracking-[0.2em] mb-2 ${
+                        isDarkCard ? 'text-blue-400' : 'text-indigo-600 dark:text-indigo-400'
+                      }`}
+                    >
+                      {member.role}
+                    </p>
+                  )}
+                  <h2
+                    className={`text-2xl sm:text-3xl font-extrabold tracking-tight mb-2 ${
+                      isDarkCard ? 'text-white' : 'text-slate-900 dark:text-slate-50'
+                    }`}
+                  >
+                    {member.name || 'Team Member'}
+                  </h2>
+                  {member.profession && (
+                    <p
+                      className={`text-sm font-bold mb-3 ${
+                        isDarkCard ? 'text-amber-300' : 'text-blue-600 dark:text-blue-400'
+                      }`}
+                    >
+                      {member.profession}
+                    </p>
+                  )}
+                  {member.bio && (
+                    <p
+                      className={`text-sm sm:text-base leading-relaxed max-w-2xl whitespace-pre-line ${
+                        isDarkCard ? 'text-slate-300' : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {member.bio}
+                    </p>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </section>
 
         {/* Mission Pillars */}

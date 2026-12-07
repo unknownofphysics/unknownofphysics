@@ -45,6 +45,7 @@ interface CategoryCourse {
   imageUrl?: string;
   description?: string;
   accessDurationDays?: number | null;
+  instructorIds?: string[];
 }
 
 type ServerEnrollmentStatus = 'ACTIVE' | 'EXPIRED' | 'REFUNDED' | 'REVOKED';
@@ -547,13 +548,20 @@ export default function CourseCategoryFolders() {
                         </div>
 
                         <div className="mt-auto pt-4 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3">
-                          <CoursePriceDisplay
-                            price={course.price}
-                            originalPrice={course.originalPrice}
-                            discountPercent={course.discountPercent}
-                            courseType={course.courseType}
-                            variant="card"
-                          />
+                          <div>
+                            <CoursePriceDisplay
+                              price={course.price}
+                              originalPrice={course.originalPrice}
+                              discountPercent={course.discountPercent}
+                              courseType={course.courseType}
+                              variant="card"
+                            />
+                            {!isFree && (
+                              <p className="text-[10px] font-bold text-amber-600 dark:text-amber-400 mt-0.5">
+                                অফেরতযোগ্য · Non-Refundable
+                              </p>
+                            )}
+                          </div>
 
                           <div className="flex items-center gap-2 shrink-0">
                             <button
@@ -614,6 +622,14 @@ export default function CourseCategoryFolders() {
             title: selectedPaymentCourse.title,
             price: selectedPaymentCourse.price,
             accessDurationDays: selectedPaymentCourse.accessDurationDays,
+            category: selectedPaymentCourse.category,
+            duration: selectedPaymentCourse.duration,
+            originalPrice: selectedPaymentCourse.originalPrice,
+            discountPercent: selectedPaymentCourse.discountPercent,
+            courseType: selectedPaymentCourse.courseType,
+            description: selectedPaymentCourse.description,
+            imageUrl: selectedPaymentCourse.imageUrl,
+            instructorIds: selectedPaymentCourse.instructorIds,
           }}
           onSuccess={async () => {
             setIsPaymentModalOpen(false);

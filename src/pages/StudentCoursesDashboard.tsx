@@ -64,9 +64,14 @@ interface CatalogCourse {
   category: string;
   duration: string;
   price: string;
+  originalPrice?: string;
+  discountPercent?: number | null;
+  courseType?: 'FREE' | 'PAID';
   color: string;
   imageUrl?: string;
+  description?: string;
   accessDurationDays?: number | null;
+  instructorIds?: string[];
 }
 
 interface CourseProgressSummary {
@@ -1015,6 +1020,14 @@ export default function StudentCoursesDashboard() {
             title: reEnrollCourse.title,
             price: reEnrollCourse.price,
             accessDurationDays: reEnrollCourse.accessDurationDays,
+            category: reEnrollCourse.category,
+            duration: reEnrollCourse.duration,
+            originalPrice: reEnrollCourse.originalPrice,
+            discountPercent: reEnrollCourse.discountPercent,
+            courseType: reEnrollCourse.courseType,
+            description: reEnrollCourse.description,
+            imageUrl: reEnrollCourse.imageUrl,
+            instructorIds: reEnrollCourse.instructorIds,
           }}
           onSuccess={async () => {
             const targetId = reEnrollCourse.id;

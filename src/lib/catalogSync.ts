@@ -113,6 +113,15 @@ export interface BranchContactItem {
   phone: string;
 }
 
+export interface AboutUsMemberItem {
+  id: string;
+  role: string;
+  name: string;
+  profession: string;
+  bio?: string;
+  imageUrl?: string;
+}
+
 export function sanitizeExternalUrl(raw?: string | null): string {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return '';
@@ -169,6 +178,10 @@ export const DEFAULT_SITE_SETTINGS = {
   officialPhone: '+880 1XXX-XXXXXX',
   otherBranches: [] as BranchContactItem[],
   tradeLicense: '',
+  aboutUsMembers: [] as AboutUsMemberItem[],
+  ourPolicyTitle: 'OUR POLICY',
+  ourPolicyText:
+    '১. অফেরতযোগ্য কোর্স ফি (Non-Refundable): কোনো কোর্সে এনরোল ও পেমেন্ট সম্পন্ন করার পর কোর্সের টাকা কোনো অবস্থাতেই ফেরতযোগ্য নয়।\n২. একাউন্ট ও কনটেন্ট নিরাপত্তা: একটি স্টুডেন্ট একাউন্ট শুধুমাত্র একজন শিক্ষার্থীর জন্য। ভিডিও লেকচার, PDF ও পরীক্ষা ডাউনলোড বা শেয়ার করা সম্পূর্ণ নিষিদ্ধ।\n৩. প্রাইভেট গ্রুপ ও সাপোর্ট: পেমেন্ট সফল হওয়ার পর ইনভয়েসে থাকা কোড দিয়ে নির্ধারিত প্রাইভেট গ্রুপে যুক্ত হওয়া যাবে। যেকোনো সহায়তার জন্য অফিশিয়াল নম্বর বা ইমেইলে যোগাযোগ করুন।',
   galleryImages: [] as GalleryImageItem[],
   officialFbGroupUrl: '',
   officialTelegramGroupUrl: '',

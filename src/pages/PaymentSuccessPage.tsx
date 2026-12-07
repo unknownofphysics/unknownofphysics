@@ -294,6 +294,9 @@ export default function PaymentSuccessPage() {
                     ৳{data.order.amount.toLocaleString('en-US')}
                   </span>
                 </div>
+                <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 pt-1">
+                  নীতিমালা: কোর্স ফি সম্পূর্ণ অফেরতযোগ্য (Non-Refundable)।
+                </p>
               </div>
 
               {data.enrollment && (
