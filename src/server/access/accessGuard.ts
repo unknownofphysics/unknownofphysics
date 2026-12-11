@@ -11,7 +11,9 @@ export type AccessDenialReason =
   | 'NOT_ENROLLED'
   | 'EXPIRED'
   | 'REFUNDED'
-  | 'REVOKED';
+  | 'REVOKED'
+  | 'BANNED_TEMPORARY'
+  | 'BANNED_PERMANENT';
 
 export interface CourseAccessResult {
   allowed: boolean;
@@ -115,6 +117,87 @@ export async function verifyCourseAccess(
     };
   }
 
+  if (enrollment.status === 'BANNED') {
+    const isTemporary =
+      enrollment.banType === 'TEMPORARY' && Boolean(enrollment.bannedUntil);
+    if (isTemporary && enrollment.bannedUntil) {
+      const banExpiryMs = new Date(enrollment.bannedUntil).getTime();
+      if (!isNaN(banExpiryMs) && Date.now() < banExpiryMs) {
+        return {
+          allowed: false,
+          reason: 'BANNED_TEMPORARY',
+          httpStatus: 403,
+          message: `নীতিমালা ভঙ্গের কারণে ${new Date(
+            enrollment.bannedUntil
+          ).toLocaleDateString('bn-BD')} পর্যন্ত এই কোর্স থেকে আপনাকে সাময়িকভাবে ব্যান করা হয়েছে।`,
+          enrollment,
+        };
+      }
+
+      // Temporary ban duration has elapsed -> atomically restore previous state
+      const restored = await runAtomicTransaction((state) => {
+        const idx = state.enrollments.findIndex(
+          (e) => e.userId === cleanUserId && e.courseId === courseId
+        );
+        if (idx === -1) return null;
+        const target = state.enrollments[idx];
+        if (target.status !== 'BANNED' || target.banType !== 'TEMPORARY') {
+          return target;
+        }
+        const now = new Date().toISOString();
+        const prev = target.previousStatusBeforeBan || (target.orderId ? 'ACTIVE' : 'NOT_ENROLLED');
+
+        state.auditLogs.push({
+          id: generateId('aud'),
+          orderId: target.orderId,
+          userId: target.userId,
+          event: 'COURSE_TEMPORARY_BAN_EXPIRED',
+          details: {
+            courseId,
+            bannedUntil: target.bannedUntil,
+            restoredStatus: prev,
+          },
+          createdAt: now,
+        });
+
+        if (prev === 'NOT_ENROLLED') {
+          state.enrollments.splice(idx, 1);
+          return null;
+        }
+
+        target.status = prev;
+        target.banType = null;
+        target.bannedAt = null;
+        target.bannedUntil = null;
+        target.banReason = null;
+        target.bannedByAdminEmail = null;
+        target.previousStatusBeforeBan = null;
+        target.accessTokenVersion = (target.accessTokenVersion || 1) + 1;
+        return target;
+      });
+
+      if (!restored) {
+        return {
+          allowed: false,
+          reason: 'NOT_ENROLLED',
+          httpStatus: 403,
+          message: 'এই কোর্সে আপনার কোনো এনরোলমেন্ট পাওয়া যায়নি।',
+          enrollment: null,
+        };
+      }
+      // Continue below with the restored enrollment
+      return verifyCourseAccess(cleanUserId, courseId);
+    }
+
+    return {
+      allowed: false,
+      reason: 'BANNED_PERMANENT',
+      httpStatus: 403,
+      message: 'নীতিমালা ভঙ্গের কারণে এই কোর্স থেকে আপনাকে স্থায়ীভাবে ব্যান করা হয়েছে।',
+      enrollment,
+    };
+  }
+
   if (enrollment.status === 'REFUNDED') {
     return {
       allowed: false,
@@ -130,7 +213,9 @@ export async function verifyCourseAccess(
       allowed: false,
       reason: 'REVOKED',
       httpStatus: 403,
-      message: 'এই কোর্সের অ্যাক্সেস বাতিল করা হয়েছে।',
+      message: enrollment.expelledNoRefund
+        ? 'নীতিমালা ভঙ্গের কারণে কোনো রিফান্ড ছাড়াই আপনাকে এই কোর্স থেকে বহিষ্কার করা হয়েছে।'
+        : 'এই কোর্সের অ্যাক্সেস বাতিল করা হয়েছে।',
       enrollment,
     };
   }

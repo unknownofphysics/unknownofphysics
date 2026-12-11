@@ -257,6 +257,13 @@ export function createPaymentsRouter() {
       transactionId: matchedOrder?.gatewayTransactionId || matchedOrder?.id || enr.orderId || enr.id,
       enrolledByAdminEmail,
       enrolledByAdminName,
+      banType: enr.banType || null,
+      bannedAt: enr.bannedAt || null,
+      bannedUntil: enr.bannedUntil || null,
+      banReason: enr.banReason || null,
+      bannedByAdminEmail: enr.bannedByAdminEmail || null,
+      expelledNoRefund: Boolean(enr.expelledNoRefund),
+      previousStatusBeforeBan: enr.previousStatusBeforeBan || null,
     };
   }
 
@@ -298,14 +305,17 @@ export function createPaymentsRouter() {
       return res.status(400).json({ error: 'userId query param is required' });
     }
 
-    // Lazily verify any active enrollments with passed expiresAt so status is always fresh
+    // Lazily verify any active/banned enrollments so expired durations or expired temp bans auto-update
     const allCurrent = getAllUserEnrollments(userId);
     for (const enr of allCurrent) {
-      if (enr.status === 'ACTIVE' && enr.expiresAt && new Date() >= new Date(enr.expiresAt)) {
+      if (
+        enr.status === 'BANNED' ||
+        (enr.status === 'ACTIVE' && enr.expiresAt && new Date() >= new Date(enr.expiresAt))
+      ) {
         await verifyCourseAccess(userId, enr.courseId);
       }
     }
-    await ensureJoinCodesForEnrollments(allCurrent);
+    await ensureJoinCodesForEnrollments(getAllUserEnrollments(userId));
 
     const userOrders = listAllOrders(userId);
     const list = includeAll ? getAllUserEnrollments(userId) : getUserEnrollments(userId);
@@ -459,6 +469,16 @@ export function createPaymentsRouter() {
         });
       }
 
+      if (!isAdminManual) {
+        const banCheck = await verifyCourseAccess(String(userId), String(courseId));
+        if (
+          banCheck.reason === 'BANNED_TEMPORARY' ||
+          banCheck.reason === 'BANNED_PERMANENT'
+        ) {
+          return res.status(403).json({ error: banCheck.message, banned: true });
+        }
+      }
+
       const nowDate = new Date();
       const now = nowDate.toISOString();
       const expiresAt = computeCourseExpiryDate(course, nowDate);
@@ -513,6 +533,13 @@ export function createPaymentsRouter() {
           existing.expiresAt = expiresAt;
           existing.revokedAt = null;
           existing.revocationReason = null;
+          existing.banType = null;
+          existing.bannedAt = null;
+          existing.bannedUntil = null;
+          existing.banReason = null;
+          existing.bannedByAdminEmail = null;
+          existing.expelledNoRefund = false;
+          existing.previousStatusBeforeBan = null;
           existing.accessTokenVersion = (existing.accessTokenVersion || 1) + 1;
           existing.groupJoinCode = existing.groupJoinCode || generateGroupJoinCode();
           existing.groupVerificationStatus = existing.groupVerificationStatus || 'PENDING';
@@ -680,13 +707,24 @@ export function createPaymentsRouter() {
     }
   });
 
-  // 4a-2b. Admin: List all active server enrollments (for cross-device Admin Student Management & Invoices)
+  // 4a-2b. Admin: List active, banned, and expelled enrollments for Admin Student Management
   router.get('/admin/enrollments', requireFullAdminAuth, async (_req: Request, res: Response) => {
     try {
       res.setHeader('Cache-Control', 'no-store, private');
       const all = listAllEnrollments();
-      await ensureJoinCodesForEnrollments(all);
-      const refreshed = listAllEnrollments().filter((e) => e.status === 'ACTIVE');
+      for (const enr of all) {
+        if (enr.status === 'BANNED' && enr.banType === 'TEMPORARY' && enr.bannedUntil) {
+          await verifyCourseAccess(enr.userId, enr.courseId);
+        }
+      }
+      const afterSweep = listAllEnrollments();
+      await ensureJoinCodesForEnrollments(afterSweep.filter((e) => e.status === 'ACTIVE'));
+      const refreshed = listAllEnrollments().filter(
+        (e) =>
+          e.status === 'ACTIVE' ||
+          e.status === 'BANNED' ||
+          (e.status === 'REVOKED' && Boolean(e.expelledNoRefund))
+      );
       const orders = listAllOrders();
 
       const enrollments = refreshed.map((enr) => enrichEnrollmentRecord(enr, orders));
@@ -732,6 +770,16 @@ export function createPaymentsRouter() {
       const resolvedTitle = course?.title || fallbackTitle || cleanCourseId;
       const resolvedAmount =
         numericPaidInput !== undefined ? numericPaidInput : course?.priceBdt ?? 0;
+
+      const accessStatus = await verifyCourseAccess(student.id, cleanCourseId);
+      if (
+        accessStatus.reason === 'BANNED_TEMPORARY' ||
+        accessStatus.reason === 'BANNED_PERMANENT'
+      ) {
+        return res.status(409).json({
+          error: 'এই শিক্ষার্থী এই কোর্স থেকে ব্যান অবস্থায় আছেন। পুনরায় এনরোল করার আগে Unban করুন।',
+        });
+      }
 
       const existing = getEnrollmentByUserAndCourse(student.id, cleanCourseId);
       if (existing && existing.status === 'ACTIVE') {
@@ -802,6 +850,13 @@ export function createPaymentsRouter() {
           targetEnr.expiresAt = expiresAt;
           targetEnr.revokedAt = null;
           targetEnr.revocationReason = null;
+          targetEnr.banType = null;
+          targetEnr.bannedAt = null;
+          targetEnr.bannedUntil = null;
+          targetEnr.banReason = null;
+          targetEnr.bannedByAdminEmail = null;
+          targetEnr.expelledNoRefund = false;
+          targetEnr.previousStatusBeforeBan = null;
           targetEnr.accessTokenVersion = (targetEnr.accessTokenVersion || 1) + 1;
           targetEnr.groupJoinCode = targetEnr.groupJoinCode || generateGroupJoinCode();
           targetEnr.groupVerificationStatus = targetEnr.groupVerificationStatus || 'PENDING';
@@ -869,6 +924,376 @@ export function createPaymentsRouter() {
       return res.status(500).json({
         error: err?.message || 'অফলাইন কোর্স এনরোল করা যায়নি।',
       });
+    }
+  });
+
+  // 4a-2d. Admin: Temporary (N days) or Permanent Ban from a Course
+  router.post('/admin/course-ban', requireFullAdminAuth, async (req: Request, res: Response) => {
+    try {
+      const cleanUserId = String(req.body?.userId || '').trim();
+      const cleanCourseId = String(req.body?.courseId || '').trim();
+      const rawBanType = String(req.body?.banType || 'TEMPORARY').trim().toUpperCase();
+      const banType: 'TEMPORARY' | 'PERMANENT' =
+        rawBanType === 'PERMANENT' ? 'PERMANENT' : 'TEMPORARY';
+      const rawDays = Number(req.body?.durationDays);
+      const reasonInput =
+        typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : '';
+
+      if (!cleanUserId || !cleanCourseId) {
+        return res.status(400).json({ error: 'শিক্ষার্থী এবং কোর্স নির্বাচন করুন।' });
+      }
+
+      const student = findStudentById(cleanUserId);
+      if (!student) {
+        return res.status(404).json({ error: 'শিক্ষার্থীর অ্যাকাউন্ট পাওয়া যায়নি।' });
+      }
+
+      if (banType === 'TEMPORARY') {
+        if (!Number.isFinite(rawDays) || rawDays < 1 || rawDays > 3650) {
+          return res.status(400).json({
+            error: 'সাময়িক ব্যানের জন্য ১ থেকে ৩৬৫০ দিনের মধ্যে সঠিক দিন সংখ্যা দিন।',
+          });
+        }
+      }
+
+      const course = getCourseFromCatalog(cleanCourseId);
+      const existingCheck = getEnrollmentByUserAndCourse(student.id, cleanCourseId);
+      if (!course && !existingCheck) {
+        return res.status(404).json({ error: 'কোর্সটি খুঁজে পাওয়া যায়নি।' });
+      }
+
+      const adminSession = (req as any).adminSession as
+        | { email?: string; username?: string; name?: string }
+        | undefined;
+      const adminEmail = String(adminSession?.email || '').trim().toLowerCase();
+      const durationDays = banType === 'TEMPORARY' ? Math.floor(rawDays) : null;
+      const nowDate = new Date();
+      const now = nowDate.toISOString();
+      const bannedUntil =
+        banType === 'TEMPORARY' && durationDays
+          ? new Date(nowDate.getTime() + durationDays * 86400_000).toISOString()
+          : null;
+      const cleanReason =
+        reasonInput ||
+        (banType === 'PERMANENT'
+          ? 'নীতিমালা ভঙ্গের কারণে এই কোর্স থেকে স্থায়ীভাবে ব্যান করা হয়েছে।'
+          : `নীতিমালা ভঙ্গের কারণে ${durationDays} দিনের জন্য সাময়িকভাবে ব্যান করা হয়েছে।`);
+      const courseTitle = course?.title || cleanCourseId;
+
+      const outcome = await runAtomicTransaction((state) => {
+        let enr = state.enrollments.find(
+          (e) => e.userId === student.id && e.courseId === cleanCourseId
+        );
+
+        if (enr) {
+          const prevStatus =
+            enr.status === 'BANNED'
+              ? enr.previousStatusBeforeBan || (enr.orderId ? 'ACTIVE' : 'NOT_ENROLLED')
+              : enr.status;
+          enr.previousStatusBeforeBan = prevStatus;
+          enr.status = 'BANNED';
+          enr.banType = banType;
+          enr.bannedAt = now;
+          enr.bannedUntil = bannedUntil;
+          enr.banReason = cleanReason;
+          enr.bannedByAdminEmail = adminEmail;
+          enr.revokedAt = now;
+          enr.revocationReason = cleanReason;
+          enr.accessTokenVersion = (enr.accessTokenVersion || 1) + 1;
+        } else {
+          enr = {
+            id: generateId('ban'),
+            userId: student.id,
+            courseId: cleanCourseId,
+            orderId: null,
+            enrolledAt: now,
+            expiresAt: null,
+            revokedAt: now,
+            revocationReason: cleanReason,
+            accessTokenVersion: 1,
+            status: 'BANNED',
+            banType,
+            bannedAt: now,
+            bannedUntil,
+            banReason: cleanReason,
+            bannedByAdminEmail: adminEmail,
+            expelledNoRefund: false,
+            previousStatusBeforeBan: 'NOT_ENROLLED',
+          };
+          state.enrollments.push(enr);
+        }
+
+        state.auditLogs.push({
+          id: generateId('aud'),
+          orderId: enr.orderId,
+          userId: student.id,
+          event: banType === 'PERMANENT' ? 'COURSE_STUDENT_BANNED_PERMANENT' : 'COURSE_STUDENT_BANNED_TEMPORARY',
+          details: {
+            courseId: cleanCourseId,
+            courseTitle,
+            banType,
+            durationDays,
+            bannedUntil,
+            reason: cleanReason,
+            bannedByAdminEmail: adminEmail,
+          },
+          createdAt: now,
+        });
+
+        broadcastNotification({
+          type: 'ANNOUNCEMENT',
+          title:
+            banType === 'PERMANENT'
+              ? `কোর্স থেকে স্থায়ী ব্যান: ${courseTitle}`
+              : `কোর্স থেকে সাময়িক ব্যান (${durationDays} দিন): ${courseTitle}`,
+          message:
+            banType === 'PERMANENT'
+              ? `${courseTitle} কোর্স থেকে আপনাকে স্থায়ীভাবে ব্যান করা হয়েছে। কারণ: ${cleanReason}`
+              : `${courseTitle} কোর্স থেকে আপনাকে ${durationDays} দিনের জন্য সাময়িকভাবে ব্যান করা হয়েছে (${new Date(
+                  bannedUntil!
+                ).toLocaleDateString('bn-BD')} পর্যন্ত)। কারণ: ${cleanReason}`,
+          courseId: cleanCourseId,
+          courseTitle,
+          targetUserId: student.id,
+          link: `/dashboard/courses`,
+          dedupeKey: `course-ban:${enr.id}:${now}`,
+        });
+
+        return enr;
+      });
+
+      await flushCloudSyncNow();
+      res.setHeader('Cache-Control', 'no-store, private');
+      return res.json({
+        banned: true,
+        enrollment: enrichEnrollmentRecord(outcome),
+      });
+    } catch (err: any) {
+      console.error('[Admin Course Ban Error]', err);
+      return res.status(500).json({ error: err?.message || 'কোর্স ব্যান করা যায়নি।' });
+    }
+  });
+
+  // 4a-2e. Admin: Unban / Restore student access on a course
+  router.post('/admin/course-unban', requireFullAdminAuth, async (req: Request, res: Response) => {
+    try {
+      const cleanUserId = String(req.body?.userId || '').trim();
+      const cleanCourseId = String(req.body?.courseId || '').trim();
+      if (!cleanUserId || !cleanCourseId) {
+        return res.status(400).json({ error: 'userId এবং courseId প্রয়োজন।' });
+      }
+
+      const adminSession = (req as any).adminSession as
+        | { email?: string }
+        | undefined;
+      const adminEmail = String(adminSession?.email || '').trim().toLowerCase();
+      const course = getCourseFromCatalog(cleanCourseId);
+      const courseTitle = course?.title || cleanCourseId;
+
+      const outcome = await runAtomicTransaction((state) => {
+        const idx = state.enrollments.findIndex(
+          (e) => e.userId === cleanUserId && e.courseId === cleanCourseId
+        );
+        if (idx === -1) {
+          return { error: 'এই কোর্সের কোনো ব্যান রেকর্ড পাওয়া যায়নি।', status: 404 as const };
+        }
+        const enr = state.enrollments[idx];
+        if (enr.status !== 'BANNED') {
+          return { error: 'শিক্ষার্থী বর্তমানে এই কোর্সে ব্যান অবস্থায় নেই।', status: 400 as const };
+        }
+
+        const now = new Date().toISOString();
+        const prevStatus =
+          enr.previousStatusBeforeBan || (enr.orderId ? 'ACTIVE' : 'NOT_ENROLLED');
+
+        state.auditLogs.push({
+          id: generateId('aud'),
+          orderId: enr.orderId,
+          userId: cleanUserId,
+          event: 'COURSE_STUDENT_UNBANNED',
+          details: {
+            courseId: cleanCourseId,
+            courseTitle,
+            restoredStatus: prevStatus,
+            unbannedByAdminEmail: adminEmail,
+          },
+          createdAt: now,
+        });
+
+        if (prevStatus === 'NOT_ENROLLED') {
+          state.enrollments.splice(idx, 1);
+          broadcastNotification({
+            type: 'ANNOUNCEMENT',
+            title: `কোর্স ব্যান প্রত্যাহার: ${courseTitle}`,
+            message: `${courseTitle} কোর্স থেকে আপনার ব্যান অ্যাডমিন কর্তৃক তুলে নেওয়া হয়েছে।`,
+            courseId: cleanCourseId,
+            courseTitle,
+            targetUserId: cleanUserId,
+            link: `/course/${encodeURIComponent(cleanCourseId)}`,
+            dedupeKey: `course-unban:${cleanUserId}:${cleanCourseId}:${now}`,
+          });
+          return { ok: true as const, removedPlaceholder: true, enrollment: null };
+        }
+
+        const isExpiredNow =
+          prevStatus === 'ACTIVE' &&
+          enr.expiresAt !== null &&
+          Date.now() >= new Date(enr.expiresAt).getTime();
+
+        enr.status = isExpiredNow ? 'EXPIRED' : prevStatus;
+        enr.banType = null;
+        enr.bannedAt = null;
+        enr.bannedUntil = null;
+        enr.banReason = null;
+        enr.bannedByAdminEmail = null;
+        enr.previousStatusBeforeBan = null;
+        if (enr.status === 'ACTIVE') {
+          enr.revokedAt = null;
+          enr.revocationReason = null;
+          enr.expelledNoRefund = false;
+        }
+        enr.accessTokenVersion = (enr.accessTokenVersion || 1) + 1;
+
+        broadcastNotification({
+          type: 'ANNOUNCEMENT',
+          title: `কোর্স ব্যান প্রত্যাহার: ${courseTitle}`,
+          message: `${courseTitle} কোর্স থেকে আপনার নিষেধাজ্ঞা তুলে নেওয়া হয়েছে।`,
+          courseId: cleanCourseId,
+          courseTitle,
+          targetUserId: cleanUserId,
+          link: `/course/${encodeURIComponent(cleanCourseId)}`,
+          dedupeKey: `course-unban:${enr.id}:${now}`,
+        });
+
+        return { ok: true as const, removedPlaceholder: false, enrollment: enr };
+      });
+
+      if ('error' in outcome) {
+        return res.status(outcome.status).json({ error: outcome.error });
+      }
+
+      await flushCloudSyncNow();
+      res.setHeader('Cache-Control', 'no-store, private');
+      return res.json({
+        unbanned: true,
+        removedPlaceholder: outcome.removedPlaceholder,
+        enrollment: outcome.enrollment ? enrichEnrollmentRecord(outcome.enrollment) : null,
+      });
+    } catch (err: any) {
+      console.error('[Admin Course Unban Error]', err);
+      return res.status(500).json({ error: err?.message || 'ব্যান প্রত্যাহার করা যায়নি।' });
+    }
+  });
+
+  // 4a-2f. Admin: Expel / Remove Student from Enrolled Course WITHOUT Refund (Policy Violation)
+  router.post('/admin/course-expel', requireFullAdminAuth, async (req: Request, res: Response) => {
+    try {
+      const cleanUserId = String(req.body?.userId || '').trim();
+      const cleanCourseId = String(req.body?.courseId || '').trim();
+      const alsoPermanentBan = Boolean(req.body?.alsoPermanentBan);
+      const reasonInput =
+        typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : '';
+
+      if (!cleanUserId || !cleanCourseId) {
+        return res.status(400).json({ error: 'শিক্ষার্থী এবং কোর্স নির্বাচন করুন।' });
+      }
+
+      const student = findStudentById(cleanUserId);
+      if (!student) {
+        return res.status(404).json({ error: 'শিক্ষার্থীর অ্যাকাউন্ট পাওয়া যায়নি।' });
+      }
+
+      const adminSession = (req as any).adminSession as
+        | { email?: string }
+        | undefined;
+      const adminEmail = String(adminSession?.email || '').trim().toLowerCase();
+      const course = getCourseFromCatalog(cleanCourseId);
+      const courseTitle = course?.title || cleanCourseId;
+      const cleanReason =
+        reasonInput ||
+        'প্রতিষ্ঠানের নীতিমালা ভঙ্গের কারণে কোনো রিফান্ড ছাড়াই কোর্স থেকে বহিষ্কার করা হয়েছে।';
+
+      const outcome = await runAtomicTransaction((state) => {
+        const enr = state.enrollments.find(
+          (e) => e.userId === student.id && e.courseId === cleanCourseId
+        );
+        if (!enr) {
+          return {
+            error: 'এই কোর্সে শিক্ষার্থীর কোনো এনরোলমেন্ট পাওয়া যায়নি।',
+            status: 404 as const,
+          };
+        }
+
+        const now = new Date().toISOString();
+        // IMPORTANT: PaymentOrder remains SUCCESS — NO refund & NO referral reversal!
+        enr.expelledNoRefund = true;
+        enr.revokedAt = now;
+        enr.revocationReason = cleanReason;
+        enr.bannedByAdminEmail = adminEmail;
+        enr.accessTokenVersion = (enr.accessTokenVersion || 1) + 1;
+
+        if (alsoPermanentBan) {
+          enr.previousStatusBeforeBan = 'REVOKED';
+          enr.status = 'BANNED';
+          enr.banType = 'PERMANENT';
+          enr.bannedAt = now;
+          enr.bannedUntil = null;
+          enr.banReason = cleanReason;
+        } else {
+          enr.status = 'REVOKED';
+          enr.banType = null;
+          enr.bannedAt = null;
+          enr.bannedUntil = null;
+          enr.banReason = null;
+          enr.previousStatusBeforeBan = null;
+        }
+
+        state.auditLogs.push({
+          id: generateId('aud'),
+          orderId: enr.orderId,
+          userId: student.id,
+          event: 'COURSE_STUDENT_EXPELLED_NO_REFUND',
+          details: {
+            courseId: cleanCourseId,
+            courseTitle,
+            alsoPermanentBan,
+            refundIssued: false,
+            reason: cleanReason,
+            expelledByAdminEmail: adminEmail,
+          },
+          createdAt: now,
+        });
+
+        broadcastNotification({
+          type: 'ANNOUNCEMENT',
+          title: `কোর্স থেকে বহিষ্কার (No Refund): ${courseTitle}`,
+          message: `নীতিমালা ভঙ্গের কারণে কোনো রিফান্ড ছাড়াই "${courseTitle}" কোর্স থেকে আপনার এনরোলমেন্ট বাতিল করা হয়েছে।${
+            alsoPermanentBan ? ' একই সাথে আপনাকে স্থায়ীভাবে ব্যান করা হয়েছে।' : ''
+          } কারণ: ${cleanReason}`,
+          courseId: cleanCourseId,
+          courseTitle,
+          targetUserId: student.id,
+          link: `/dashboard/courses`,
+          dedupeKey: `course-expel:${enr.id}:${now}`,
+        });
+
+        return { ok: true as const, enrollment: enr };
+      });
+
+      if ('error' in outcome) {
+        return res.status(outcome.status).json({ error: outcome.error });
+      }
+
+      await flushCloudSyncNow();
+      res.setHeader('Cache-Control', 'no-store, private');
+      return res.json({
+        expelled: true,
+        refundIssued: false,
+        enrollment: enrichEnrollmentRecord(outcome.enrollment),
+      });
+    } catch (err: any) {
+      console.error('[Admin Course Expel Error]', err);
+      return res.status(500).json({ error: err?.message || 'কোর্স থেকে বহিষ্কার করা যায়নি।' });
     }
   });
 
@@ -1010,6 +1435,17 @@ export function createPaymentsRouter() {
       const course = getCourseFromCatalog(String(courseId).trim());
       if (!course) {
         return res.status(404).json({ error: 'কোর্সটি খুঁজে পাওয়া যায়নি।' });
+      }
+
+      const accessCheck = await verifyCourseAccess(student.id, course.id);
+      if (
+        accessCheck.reason === 'BANNED_TEMPORARY' ||
+        accessCheck.reason === 'BANNED_PERMANENT'
+      ) {
+        return res.status(403).json({
+          error: accessCheck.message,
+          banned: true,
+        });
       }
 
       const existingEnrollment = getEnrollmentByUserAndCourse(student.id, course.id);
@@ -1337,6 +1773,17 @@ export function createPaymentsRouter() {
         return res.status(404).json({ error: 'Course not found' });
       }
 
+      const accessCheck = await verifyCourseAccess(String(userId), course.id);
+      if (
+        accessCheck.reason === 'BANNED_TEMPORARY' ||
+        accessCheck.reason === 'BANNED_PERMANENT'
+      ) {
+        return res.status(403).json({
+          error: accessCheck.message,
+          banned: true,
+        });
+      }
+
       const existingEnrollment = getEnrollmentByUserAndCourse(String(userId), course.id);
       if (existingEnrollment && existingEnrollment.status === 'ACTIVE') {
         const notExpired =
@@ -1643,6 +2090,17 @@ export function createPaymentsRouter() {
       const course = getCourseFromCatalog(String(courseId));
       if (!course) {
         return res.status(404).json({ error: 'Course not found' });
+      }
+
+      const accessCheck = await verifyCourseAccess(String(userId), course.id);
+      if (
+        accessCheck.reason === 'BANNED_TEMPORARY' ||
+        accessCheck.reason === 'BANNED_PERMANENT'
+      ) {
+        return res.status(403).json({
+          error: accessCheck.message,
+          banned: true,
+        });
       }
 
       const existingEnrollment = getEnrollmentByUserAndCourse(String(userId), course.id);

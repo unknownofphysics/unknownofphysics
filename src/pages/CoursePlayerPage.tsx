@@ -120,6 +120,8 @@ type AccessStatusType =
   | 'EXPIRED'
   | 'REFUNDED'
   | 'REVOKED'
+  | 'BANNED_TEMPORARY'
+  | 'BANNED_PERMANENT'
   | 'NOT_ENROLLED'
   | 'UNAUTHENTICATED';
 
@@ -129,6 +131,9 @@ interface AccessStatusMeta {
   expiresAt: string | null;
   revokedAt: string | null;
   revocationReason: string | null;
+  banType?: string | null;
+  bannedUntil?: string | null;
+  expelledNoRefund?: boolean;
 }
 
 type ClassroomSectionTab = 'CLASSES' | 'EXAMS' | 'EXTRA' | 'PERFORMANCE';
@@ -288,7 +293,10 @@ export default function CoursePlayerPage() {
           message: currData.message || '',
           expiresAt: currData.expiresAt || null,
           revokedAt: currData.revokedAt || null,
-          revocationReason: currData.revocationReason || null,
+          revocationReason: currData.banReason || currData.revocationReason || null,
+          banType: currData.banType || null,
+          bannedUntil: currData.bannedUntil || null,
+          expelledNoRefund: Boolean(currData.expelledNoRefund),
         });
         setSubjects([]);
         setChapters([]);
@@ -758,34 +766,64 @@ export default function CoursePlayerPage() {
     );
   }
 
-  // Strict Locked Course View (Hides videos, PDFs, exams & merit on EXPIRED / REFUNDED / REVOKED / NOT_ENROLLED)
+  // Strict Locked Course View (Hides videos, PDFs, exams & merit on BANNED / EXPIRED / REFUNDED / REVOKED / NOT_ENROLLED)
   if (!isEnrolled) {
     const isExpired = accessMeta.status === 'EXPIRED';
     const isRefunded = accessMeta.status === 'REFUNDED';
     const isRevoked = accessMeta.status === 'REVOKED';
+    const isTempBanned = accessMeta.status === 'BANNED_TEMPORARY';
+    const isPermBanned = accessMeta.status === 'BANNED_PERMANENT';
+    const isBanned = isTempBanned || isPermBanned;
+    const isExpelledNoRefund = isRevoked && Boolean(accessMeta.expelledNoRefund);
 
-    const lockHeading = isExpired
+    const lockHeading = isTempBanned
+      ? 'কোর্স থেকে সাময়িকভাবে ব্যান করা হয়েছে'
+      : isPermBanned
+      ? 'কোর্স থেকে স্থায়ীভাবে ব্যান করা হয়েছে'
+      : isExpired
       ? 'এই কোর্সটির মেয়াদ শেষ হয়েছে'
       : isRefunded
       ? 'এই কোর্সটির পেমেন্ট রিফান্ড করা হয়েছে'
+      : isExpelledNoRefund
+      ? 'নীতিমালা ভঙ্গের কারণে কোর্স থেকে বহিষ্কার করা হয়েছে'
       : isRevoked
       ? 'এই কোর্সের অ্যাক্সেস বাতিল করা হয়েছে'
       : 'কোর্সটিতে এনরোল করুন';
 
-    const lockBadgeText = isExpired
+    const lockBadgeText = isTempBanned
+      ? 'সাময়িক নিষেধাজ্ঞা · Temporary Course Ban'
+      : isPermBanned
+      ? 'স্থায়ী নিষেধাজ্ঞা · Permanent Course Ban'
+      : isExpired
       ? 'মেয়াদোত্তীর্ণ · Access Expired'
       : isRefunded
       ? 'রিফান্ডকৃত · Order Refunded'
+      : isExpelledNoRefund
+      ? 'বহিষ্কৃত (কোনো রিফান্ড নেই) · Expelled Without Refund'
       : isRevoked
       ? 'অ্যাক্সেস বাতিল · Access Revoked'
       : 'Enrolled Students Only';
 
-    const lockDescription = isExpired
+    const lockDescription = isTempBanned
+      ? `নীতিমালা ভঙ্গের কারণে "${course?.title}" কোর্স থেকে আপনাকে${
+          accessMeta.bannedUntil ? ` ${formatBengaliDate(accessMeta.bannedUntil)} পর্যন্ত` : ''
+        } সাময়িকভাবে ব্যান করা হয়েছে। নির্ধারিত সময় শেষ হলে অ্যাক্সেস স্বয়ংক্রিয়ভাবে ফিরে পাবেন।${
+          accessMeta.revocationReason ? ` কারণ: ${accessMeta.revocationReason}` : ''
+        }`
+      : isPermBanned
+      ? `নীতিমালা ভঙ্গের কারণে "${course?.title}" কোর্স থেকে আপনাকে স্থায়ীভাবে ব্যান করা হয়েছে। এই কোর্সে আপনি আর প্রবেশ বা পুনরায় এনরোল করতে পারবেন না।${
+          accessMeta.revocationReason ? ` কারণ: ${accessMeta.revocationReason}` : ''
+        }`
+      : isExpired
       ? `"${course?.title}" কোর্সটির নির্ধারিত অ্যাক্সেস সময়সীমা${
           accessMeta.expiresAt ? ` (${formatBengaliDate(accessMeta.expiresAt)})` : ''
         } শেষ হয়ে গেছে। ভিডিও লেকচার ও লেকচার PDF দেখতে পুনরায় এনরোল করুন।`
       : isRefunded
       ? `"${course?.title}" কোর্সটির পেমেন্ট রিফান্ড হওয়ায় ভিডিও ক্লাস, পরীক্ষা এবং লেকচার PDF অ্যাক্সেস স্বয়ংক্রিয়ভাবে বন্ধ করা হয়েছে।${
+          accessMeta.revocationReason ? ` কারণ: ${accessMeta.revocationReason}` : ''
+        }`
+      : isExpelledNoRefund
+      ? `নীতিমালা ভঙ্গের কারণে কোনো রিফান্ড ছাড়াই "${course?.title}" কোর্স থেকে আপনার এনরোলমেন্ট বাতিল করা হয়েছে।${
           accessMeta.revocationReason ? ` কারণ: ${accessMeta.revocationReason}` : ''
         }`
       : isRevoked
@@ -802,14 +840,14 @@ export default function CoursePlayerPage() {
             <div>
               <div
                 className={`w-20 h-20 rounded-2xl flex items-center justify-center mx-auto mb-5 text-white ${
-                  isRefunded || isRevoked
+                  isRefunded || isRevoked || isBanned
                     ? 'bg-red-600'
                     : isExpired
                     ? 'bg-amber-600'
                     : 'bg-slate-900 dark:bg-blue-600'
                 }`}
               >
-                {isRefunded || isRevoked ? (
+                {isRefunded || isRevoked || isBanned ? (
                   <ShieldAlert className="w-9 h-9 text-white" />
                 ) : isExpired ? (
                   <Clock className="w-9 h-9 text-white" />
@@ -820,7 +858,7 @@ export default function CoursePlayerPage() {
 
               <p
                 className={`text-xs font-bold mb-2.5 ${
-                  isRefunded || isRevoked
+                  isRefunded || isRevoked || isBanned
                     ? 'text-red-600 dark:text-red-400'
                     : isExpired
                     ? 'text-amber-600 dark:text-amber-400'
@@ -838,7 +876,7 @@ export default function CoursePlayerPage() {
                 {lockDescription}
               </p>
 
-              {course && parseCoursePriceValue(course.price) > 0 && (
+              {!isBanned && course && parseCoursePriceValue(course.price) > 0 && (
                 <div className="mb-3">
                   <CoursePriceDisplay
                     price={course.price}
@@ -858,7 +896,7 @@ export default function CoursePlayerPage() {
               )}
             </div>
 
-            {course && (
+            {!isBanned && course && (
               <CoursePreEnrollDetails
                 course={course}
                 lockedClassCount={lockedClassCount}
@@ -867,27 +905,29 @@ export default function CoursePlayerPage() {
             )}
 
             <div className="space-y-3 pt-1">
-              <button
-                onClick={handleEnroll}
-                disabled={enrolling}
-                className="w-full bg-blue-600 text-white py-4 px-6 rounded-xl font-bold text-sm hover:bg-blue-700 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                {enrolling ? (
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                ) : isExpired || isRefunded || isRevoked ? (
-                  <>
-                    <RotateCcw className="w-4 h-4" />
-                    <span>পুনরায় এনরোল করুন / Re-enroll</span>
-                  </>
-                ) : (
-                  <>
-                    <span>
-                      {user ? 'পেমেন্ট ও এনরোল করুন (bKash / Nagad / ATM / Bank)' : 'Sign In & Enroll Now'}
-                    </span>
-                    <ChevronRight className="w-4 h-4" />
-                  </>
-                )}
-              </button>
+              {!isBanned && (
+                <button
+                  onClick={handleEnroll}
+                  disabled={enrolling}
+                  className="w-full bg-blue-600 text-white py-4 px-6 rounded-xl font-bold text-sm hover:bg-blue-700 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {enrolling ? (
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  ) : isExpired || isRefunded || isRevoked ? (
+                    <>
+                      <RotateCcw className="w-4 h-4" />
+                      <span>পুনরায় এনরোল করুন / Re-enroll</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>
+                        {user ? 'পেমেন্ট ও এনরোল করুন (bKash / Nagad / ATM / Bank)' : 'Sign In & Enroll Now'}
+                      </span>
+                      <ChevronRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+              )}
 
               <button
                 onClick={() => navigate('/dashboard/courses')}

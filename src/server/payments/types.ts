@@ -10,7 +10,9 @@ export type PaymentGateway =
 
 export type PaymentStatus = 'PENDING' | 'SUCCESS' | 'FAILED' | 'CANCELLED' | 'REFUNDED';
 
-export type EnrollmentStatus = 'ACTIVE' | 'EXPIRED' | 'REFUNDED' | 'REVOKED';
+export type EnrollmentStatus = 'ACTIVE' | 'EXPIRED' | 'REFUNDED' | 'REVOKED' | 'BANNED';
+
+export type CourseBanType = 'TEMPORARY' | 'PERMANENT';
 
 export type GroupVerificationStatus = 'PENDING' | 'SUBMITTED' | 'APPROVED' | 'REJECTED';
 
@@ -83,6 +85,13 @@ export interface Enrollment {
   revocationReason?: string | null;
   accessTokenVersion?: number;
   status: EnrollmentStatus;
+  banType?: CourseBanType | null;
+  bannedAt?: string | null;
+  bannedUntil?: string | null;
+  banReason?: string | null;
+  bannedByAdminEmail?: string | null;
+  expelledNoRefund?: boolean;
+  previousStatusBeforeBan?: 'ACTIVE' | 'EXPIRED' | 'REFUNDED' | 'REVOKED' | 'NOT_ENROLLED' | null;
   groupJoinCode?: string;
   groupVerificationStatus?: GroupVerificationStatus;
   groupSubmittedOtp?: string;

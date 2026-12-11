@@ -28,6 +28,7 @@ import {
   Hash,
   KeyRound,
   Lock,
+  ShieldAlert,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { InvoiceTemplate, StudentCardTemplate } from '../components/profile/DocumentTemplates';
@@ -140,32 +141,41 @@ export default function ProfilePage() {
         );
         if (res.ok) {
           const data = await res.json();
-          const serverActive = Array.isArray(data.enrollments)
-            ? data.enrollments.filter((e: any) => e.status === 'ACTIVE')
+          const serverVisible = Array.isArray(data.enrollments)
+            ? data.enrollments.filter(
+                (e: any) =>
+                  e.status === 'ACTIVE' ||
+                  e.status === 'BANNED' ||
+                  (e.status === 'REVOKED' && Boolean(e.expelledNoRefund))
+              )
             : [];
-          if (serverActive.length > 0) {
-            const mapped = serverActive.map((e: any) => ({
-              enrollment_id: e.id,
-              course_id: e.courseId,
-              course_name: e.courseTitle || 'Enrolled Course',
-              enrolled_at: e.enrolledAt || e.activatedAt || e.createdAt,
-              price: e.amountPaidBdt ?? '0',
-              gateway: e.gateway || undefined,
-              transaction_id: e.transactionId || e.orderId || e.id,
-              enrolledByAdminEmail: e.enrolledByAdminEmail || '',
-              groupJoinCode: e.groupJoinCode || null,
-              groupVerificationStatus: e.groupVerificationStatus || 'PENDING',
-              groupMemberHandle: e.groupMemberHandle || null,
-              groupPlatformSubmitted: e.groupPlatformSubmitted || null,
-              groupSubmittedAt: e.groupSubmittedAt || null,
-              groupReviewedAt: e.groupReviewedAt || null,
-              groupReviewNote: e.groupReviewNote || null,
-              fbGroupUrl: e.fbGroupUrl || '',
-              telegramGroupUrl: e.telegramGroupUrl || '',
-            }));
-            setEnrollments(mapped);
-            return;
-          }
+          const mapped = serverVisible.map((e: any) => ({
+            enrollment_id: e.id,
+            course_id: e.courseId,
+            course_name: e.courseTitle || 'Enrolled Course',
+            enrolled_at: e.enrolledAt || e.activatedAt || e.createdAt,
+            price: e.amountPaidBdt ?? '0',
+            gateway: e.gateway || undefined,
+            transaction_id: e.transactionId || e.orderId || e.id,
+            enrolledByAdminEmail: e.enrolledByAdminEmail || '',
+            status: e.status || 'ACTIVE',
+            banType: e.banType || null,
+            bannedUntil: e.bannedUntil || null,
+            banReason: e.banReason || null,
+            expelledNoRefund: Boolean(e.expelledNoRefund),
+            revocationReason: e.revocationReason || null,
+            groupJoinCode: e.groupJoinCode || null,
+            groupVerificationStatus: e.groupVerificationStatus || 'PENDING',
+            groupMemberHandle: e.groupMemberHandle || null,
+            groupPlatformSubmitted: e.groupPlatformSubmitted || null,
+            groupSubmittedAt: e.groupSubmittedAt || null,
+            groupReviewedAt: e.groupReviewedAt || null,
+            groupReviewNote: e.groupReviewNote || null,
+            fbGroupUrl: e.fbGroupUrl || '',
+            telegramGroupUrl: e.telegramGroupUrl || '',
+          }));
+          setEnrollments(mapped);
+          return;
         }
       } catch {
         // fallback to local matches
@@ -759,16 +769,22 @@ export default function ProfilePage() {
                       : new Date().toISOString().split('T')[0];
 
                     const isGroupOpen = expandedGroupEnrollmentId === enrollmentKey;
+                    const isBannedCourse = en.status === 'BANNED';
+                    const isExpelledCourse = en.status === 'REVOKED' && Boolean(en.expelledNoRefund);
 
                     return (
                       <div
                         key={enrollmentKey}
-                        className="bg-white dark:bg-slate-900 rounded-[2rem] border border-slate-200 dark:border-slate-800 p-6 space-y-5 hover:shadow-xl hover:shadow-slate-100 dark:hover:shadow-slate-950/60 transition-all group"
+                        className={`bg-white dark:bg-slate-900 rounded-[2rem] border p-6 space-y-5 hover:shadow-xl hover:shadow-slate-100 dark:hover:shadow-slate-950/60 transition-all group ${
+                          isBannedCourse || isExpelledCourse
+                            ? 'border-red-200 dark:border-red-900/60'
+                            : 'border-slate-200 dark:border-slate-800'
+                        }`}
                       >
                         <div className="flex flex-col sm:flex-row items-center justify-between gap-6">
                           <div className="flex items-center gap-5 w-full sm:w-auto">
                             <div className="w-16 h-16 bg-slate-100 dark:bg-slate-800 rounded-2xl flex items-center justify-center shrink-0">
-                              <BookOpen className="text-blue-600 dark:text-blue-400" size={28} />
+                              <BookOpen className={isBannedCourse || isExpelledCourse ? 'text-red-500' : 'text-blue-600 dark:text-blue-400'} size={28} />
                             </div>
                             <div>
                               <h4 className="font-black text-slate-900 dark:text-slate-100 uppercase italic text-lg leading-tight group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
@@ -778,20 +794,38 @@ export default function ProfilePage() {
                                 <span className="flex items-center gap-1.5 text-[10px] font-black text-slate-400 uppercase tabular-nums">
                                   <Calendar size={12} /> {enrolledDate}
                                 </span>
-                                <span className="flex items-center gap-1.5 text-[10px] font-black text-emerald-500 uppercase">
-                                  <ShieldCheck size={12} /> Verified
-                                </span>
-                                {en.groupJoinCode && (
+                                {isBannedCourse ? (
+                                  <span className="flex items-center gap-1.5 text-[10px] font-black text-red-600 uppercase">
+                                    <ShieldAlert size={12} />
+                                    {en.banType === 'TEMPORARY' && en.bannedUntil
+                                      ? `Temp Ban (${String(en.bannedUntil).split('T')[0]})`
+                                      : 'Permanent Ban'}
+                                  </span>
+                                ) : isExpelledCourse ? (
+                                  <span className="flex items-center gap-1.5 text-[10px] font-black text-red-600 uppercase">
+                                    <ShieldAlert size={12} /> Expelled (No Refund)
+                                  </span>
+                                ) : (
+                                  <span className="flex items-center gap-1.5 text-[10px] font-black text-emerald-500 uppercase">
+                                    <ShieldCheck size={12} /> Verified
+                                  </span>
+                                )}
+                                {!isBannedCourse && !isExpelledCourse && en.groupJoinCode && (
                                   <span className="flex items-center gap-1.5 text-[10px] font-mono font-black text-blue-600 dark:text-blue-400 uppercase tabular-nums">
                                     <KeyRound size={12} /> Group OTP: {en.groupJoinCode}
                                   </span>
                                 )}
                               </div>
+                              {(isBannedCourse || isExpelledCourse) && (en.banReason || en.revocationReason) && (
+                                <p className="text-[11px] font-bold text-red-600 dark:text-red-400 mt-1.5">
+                                  কারণ: {en.banReason || en.revocationReason}
+                                </p>
+                              )}
                             </div>
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
-                            {en.enrollment_id && (
+                            {en.enrollment_id && !isBannedCourse && !isExpelledCourse && (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -825,8 +859,12 @@ export default function ProfilePage() {
                             <button
                               type="button"
                               onClick={() => en.course_id && navigate(`/course/${en.course_id}`)}
-                              className="p-3.5 bg-blue-600 text-white rounded-2xl shadow-lg shadow-blue-100 dark:shadow-none hover:bg-blue-700 transition-all"
-                              title="Open Course"
+                              className={`p-3.5 text-white rounded-2xl shadow-lg dark:shadow-none transition-all ${
+                                isBannedCourse || isExpelledCourse
+                                  ? 'bg-red-600 hover:bg-red-700 shadow-red-100'
+                                  : 'bg-blue-600 hover:bg-blue-700 shadow-blue-100'
+                              }`}
+                              title={isBannedCourse || isExpelledCourse ? 'View Course Status' : 'Open Course'}
                             >
                               <ExternalLink size={18} />
                             </button>

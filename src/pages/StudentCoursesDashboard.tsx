@@ -34,7 +34,7 @@ import {
   formatTimerSecondsLabel,
 } from '../lib/pdfUtils';
 
-type EnrollmentStatus = 'ACTIVE' | 'EXPIRED' | 'REFUNDED' | 'REVOKED';
+type EnrollmentStatus = 'ACTIVE' | 'EXPIRED' | 'REFUNDED' | 'REVOKED' | 'BANNED';
 
 interface ServerEnrollment {
   id: string;
@@ -47,6 +47,10 @@ interface ServerEnrollment {
   revokedAt?: string | null;
   revocationReason?: string | null;
   status: EnrollmentStatus;
+  banType?: 'TEMPORARY' | 'PERMANENT' | null;
+  bannedUntil?: string | null;
+  banReason?: string | null;
+  expelledNoRefund?: boolean;
   groupJoinCode?: string | null;
   groupVerificationStatus?: GroupVerificationStatus;
   groupMemberHandle?: string | null;
@@ -281,7 +285,7 @@ export default function StudentCoursesDashboard() {
     for (const e of enrollments) {
       if (e.status === 'ACTIVE') active++;
       else if (e.status === 'EXPIRED') expired++;
-      else if (e.status === 'REFUNDED' || e.status === 'REVOKED') refunded++;
+      else if (e.status === 'REFUNDED' || e.status === 'REVOKED' || e.status === 'BANNED') refunded++;
     }
     return {
       all: enrollments.length,
@@ -326,7 +330,8 @@ export default function StudentCoursesDashboard() {
       if (activeFilter === 'ALL') return true;
       if (activeFilter === 'ACTIVE') return e.status === 'ACTIVE';
       if (activeFilter === 'EXPIRED') return e.status === 'EXPIRED';
-      if (activeFilter === 'REFUNDED') return e.status === 'REFUNDED' || e.status === 'REVOKED';
+      if (activeFilter === 'REFUNDED')
+        return e.status === 'REFUNDED' || e.status === 'REVOKED' || e.status === 'BANNED';
       return true;
     });
   }, [enrollments, activeFilter]);
@@ -458,7 +463,7 @@ export default function StudentCoursesDashboard() {
             </p>
           </div>
           <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-red-200/80 dark:border-red-800/60">
-            <p className="text-xs font-semibold text-red-700 dark:text-red-400">রিফান্ডকৃত / বাতিল</p>
+            <p className="text-xs font-semibold text-red-700 dark:text-red-400">বাতিল / রিফান্ড / ব্যান</p>
             <p className="text-2xl font-extrabold text-red-700 dark:text-red-300 mt-1 tabular-nums">
               {counts.refunded}
             </p>
@@ -678,7 +683,7 @@ export default function StudentCoursesDashboard() {
             { id: 'ALL' as const, label: `সবগুলো (${counts.all})` },
             { id: 'ACTIVE' as const, label: `সক্রিয় (${counts.active})` },
             { id: 'EXPIRED' as const, label: `মেয়াদোত্তীর্ণ (${counts.expired})` },
-            { id: 'REFUNDED' as const, label: `রিফান্ডকৃত (${counts.refunded})` },
+            { id: 'REFUNDED' as const, label: `বাতিল ও ব্যান (${counts.refunded})` },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -728,6 +733,9 @@ export default function StudentCoursesDashboard() {
               const isActive = enr.status === 'ACTIVE';
               const isExpired = enr.status === 'EXPIRED';
               const isRefunded = enr.status === 'REFUNDED';
+              const isBanned = enr.status === 'BANNED';
+              const isTempBanned = isBanned && enr.banType === 'TEMPORARY';
+              const isExpelledNoRefund = enr.status === 'REVOKED' && Boolean(enr.expelledNoRefund);
 
               return (
                 <article
@@ -783,6 +791,11 @@ export default function StudentCoursesDashboard() {
                           <CheckCircle2 className="w-3 h-3" />
                           সক্রিয়
                         </span>
+                      ) : isBanned ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800 text-[11px] font-bold">
+                          <ShieldAlert className="w-3 h-3" />
+                          {isTempBanned ? 'সাময়িক ব্যান' : 'স্থায়ী ব্যান'}
+                        </span>
                       ) : isExpired ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[11px] font-bold">
                           <Clock className="w-3 h-3" />
@@ -792,6 +805,11 @@ export default function StudentCoursesDashboard() {
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800 text-[11px] font-bold">
                           <ShieldAlert className="w-3 h-3" />
                           রিফান্ডকৃত
+                        </span>
+                      ) : isExpelledNoRefund ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800 text-[11px] font-bold">
+                          <ShieldAlert className="w-3 h-3" />
+                          বহিষ্কৃত (No Refund)
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800 text-[11px] font-bold">
@@ -814,6 +832,14 @@ export default function StudentCoursesDashboard() {
                             : 'আজীবন অ্যাক্সেস'}
                         </p>
                       )}
+                      {isBanned && (
+                        <p className="font-semibold text-red-700 dark:text-red-400">
+                          {isTempBanned && enr.bannedUntil
+                            ? `ব্যান শেষ হবে: ${formatDateBn(enr.bannedUntil)}`
+                            : 'এই কোর্স থেকে স্থায়ীভাবে নিষিদ্ধ (Banned)'}
+                          {enr.banReason ? ` · ${enr.banReason}` : ''}
+                        </p>
+                      )}
                       {isExpired && (
                         <p className="font-semibold text-amber-700 dark:text-amber-400">
                           এই কোর্সটির মেয়াদ শেষ হয়েছে
@@ -822,6 +848,12 @@ export default function StudentCoursesDashboard() {
                       {isRefunded && (
                         <p className="font-semibold text-red-700 dark:text-red-400">
                           এই কোর্সটির পেমেন্ট রিফান্ড করা হয়েছে
+                        </p>
+                      )}
+                      {isExpelledNoRefund && (
+                        <p className="font-semibold text-red-700 dark:text-red-400">
+                          নীতিমালা ভঙ্গের কারণে কোনো রিফান্ড ছাড়াই বহিষ্কার করা হয়েছে
+                          {enr.revocationReason ? ` · ${enr.revocationReason}` : ''}
                         </p>
                       )}
                     </div>
@@ -923,13 +955,15 @@ export default function StudentCoursesDashboard() {
                         </>
                       ) : (
                         <>
-                          <button
-                            onClick={() => setReEnrollCourse(course)}
-                            className="w-full py-3 rounded-xl bg-slate-900 dark:bg-blue-600 hover:bg-blue-600 dark:hover:bg-blue-500 text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors"
-                          >
-                            <RotateCcw className="w-4 h-4" />
-                            <span>পুনরায় এনরোল করুন / Re-enroll</span>
-                          </button>
+                          {!isBanned && (
+                            <button
+                              onClick={() => setReEnrollCourse(course)}
+                              className="w-full py-3 rounded-xl bg-slate-900 dark:bg-blue-600 hover:bg-blue-600 dark:hover:bg-blue-500 text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors"
+                            >
+                              <RotateCcw className="w-4 h-4" />
+                              <span>পুনরায় এনরোল করুন / Re-enroll</span>
+                            </button>
+                          )}
                           <button
                             onClick={() => navigate(`/dashboard/courses/${course.id}`)}
                             className="w-full py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors"

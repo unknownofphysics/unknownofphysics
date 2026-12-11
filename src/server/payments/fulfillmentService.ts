@@ -96,11 +96,25 @@ export async function fulfillEnrollment(
     const nowDate = new Date();
     const now = nowDate.toISOString();
 
-    // 1. Idempotency check: if already fulfilled, ensure enrollment exists and return cleanly
+    // 1. Idempotency check & ban guard
+    const currentEnrollmentCheck = state.enrollments.find(
+      (e) => e.userId === order.userId && e.courseId === order.courseId
+    );
+    if (currentEnrollmentCheck && currentEnrollmentCheck.status === 'BANNED') {
+      const tempBanActive =
+        currentEnrollmentCheck.banType === 'TEMPORARY' &&
+        Boolean(currentEnrollmentCheck.bannedUntil) &&
+        Date.now() < new Date(String(currentEnrollmentCheck.bannedUntil)).getTime();
+      const permBanActive = currentEnrollmentCheck.banType !== 'TEMPORARY';
+      if (permBanActive || tempBanActive) {
+        throw new Error(
+          'নীতিমালা ভঙ্গের কারণে এই কোর্স থেকে শিক্ষার্থী ব্যান অবস্থায় আছেন। পেমেন্ট এনরোলমেন্ট সম্পন্ন করা যাবে না।'
+        );
+      }
+    }
+
     if (order.status === 'SUCCESS') {
-      const existingEnrollment = state.enrollments.find(
-        (e) => e.userId === order.userId && e.courseId === order.courseId
-      );
+      const existingEnrollment = currentEnrollmentCheck;
 
       if (existingEnrollment && existingEnrollment.status === 'ACTIVE') {
         if (!existingEnrollment.groupJoinCode) {
@@ -201,6 +215,13 @@ export async function fulfillEnrollment(
       existing.expiresAt = computedExpiresAt;
       existing.revokedAt = null;
       existing.revocationReason = null;
+      existing.banType = null;
+      existing.bannedAt = null;
+      existing.bannedUntil = null;
+      existing.banReason = null;
+      existing.bannedByAdminEmail = null;
+      existing.expelledNoRefund = false;
+      existing.previousStatusBeforeBan = null;
       existing.accessTokenVersion = (existing.accessTokenVersion || 1) + 1;
       existing.groupJoinCode = existing.groupJoinCode || generateGroupJoinCode();
       existing.groupVerificationStatus = existing.groupVerificationStatus || 'PENDING';

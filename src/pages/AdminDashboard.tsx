@@ -7,7 +7,7 @@ import {
   Settings, Users, CreditCard, CheckCircle2, XCircle, Camera, GraduationCap,
   Download, FileText, File, Mail, Phone, Tag, ShieldCheck, KeyRound, Power, Percent,
   CalendarDays, Eye, Upload, Building2, Briefcase, FolderOpen, ArrowUp, ArrowDown, FileSpreadsheet,
-  QrCode, MapPin, FileCheck2, Send, Database, ShoppingBag, Clock, RefreshCw
+  QrCode, MapPin, FileCheck2, Send, Database, ShoppingBag, Clock, RefreshCw, Ban, UserX, RotateCcw
 } from 'lucide-react';
 import { useAuth, AdminRole, getLocalMaxStudentRoll } from '../components/auth/AuthProvider';
 import { useNavigate } from 'react-router-dom';
@@ -365,6 +365,14 @@ export default function AdminDashboard() {
   const [adminNewPassword, setAdminNewPassword] = useState('');
   const [adminConfirmPassword, setAdminConfirmPassword] = useState('');
   const [settingAdminStudentPassId, setSettingAdminStudentPassId] = useState<string | null>(null);
+  const [moderationCourseId, setModerationCourseId] = useState('');
+  const [moderationActionType, setModerationActionType] = useState<
+    'TEMP_BAN' | 'PERM_BAN' | 'EXPEL_NO_REFUND'
+  >('TEMP_BAN');
+  const [moderationBanDays, setModerationBanDays] = useState('7');
+  const [moderationReason, setModerationReason] = useState('');
+  const [moderationAlsoPermBan, setModerationAlsoPermBan] = useState(false);
+  const [moderatingStudentKey, setModeratingStudentKey] = useState<string | null>(null);
   const [curriculumCourse, setCurriculumCourse] = useState<Course | null>(null);
   const [examCourse, setExamCourse] = useState<Course | null>(null);
   const [lessonCounts, setLessonCounts] = useState<Record<string, number>>({});
@@ -588,6 +596,14 @@ export default function AdminDashboard() {
           gateway: e.gateway || 'AUTO',
           transaction_id: e.transactionId || e.orderId || e.id,
           enrolledByAdminEmail: e.enrolledByAdminEmail || '',
+          status: e.status || 'ACTIVE',
+          banType: e.banType || null,
+          bannedAt: e.bannedAt || null,
+          bannedUntil: e.bannedUntil || null,
+          banReason: e.banReason || null,
+          bannedByAdminEmail: e.bannedByAdminEmail || null,
+          expelledNoRefund: Boolean(e.expelledNoRefund),
+          revocationReason: e.revocationReason || null,
           enrolled_at: e.enrolledAt,
           groupJoinCode: e.groupJoinCode || '',
           groupVerificationStatus: e.groupVerificationStatus || 'PENDING',
@@ -598,9 +614,15 @@ export default function AdminDashboard() {
           mappedServer.map((item: any) => `${item.user_id}::${item.course_id}`)
         );
         const merged = [
-          ...mappedServer,
+          ...mappedServer.map((m: any) => ({ ...m, fromServer: true })),
           ...(Array.isArray(localGlobal)
-            ? localGlobal.filter((l: any) => !seenKeys.has(`${l?.user_id}::${l?.course_id}`))
+            ? localGlobal.filter(
+                (l: any) =>
+                  !l?.fromServer &&
+                  l?.status !== 'BANNED' &&
+                  !String(l?.id || '').startsWith('ban_') &&
+                  !seenKeys.has(`${l?.user_id}::${l?.course_id}`)
+              )
             : []),
         ];
         setGlobalEnrollments(merged);
@@ -1622,6 +1644,142 @@ export default function AdminDashboard() {
       showToast('পাসওয়ার্ড আপডেট করতে নেটওয়ার্ক সমস্যা হয়েছে।');
     } finally {
       setSettingAdminStudentPassId(null);
+    }
+  };
+
+  const handleAdminCourseModeration = async (e: React.FormEvent, std: any) => {
+    e.preventDefault();
+    if (!moderationCourseId) {
+      showToast('অনুগ্রহ করে কোর্স নির্বাচন করুন।');
+      return;
+    }
+
+    const chosenCourse = courses.find((c) => c.id === moderationCourseId);
+    const courseTitle = chosenCourse?.title || moderationCourseId;
+    const actionKey = `${std.id}:${moderationCourseId}`;
+    setModeratingStudentKey(actionKey);
+
+    try {
+      if (moderationActionType === 'EXPEL_NO_REFUND') {
+        const res = await fetch('/api/payments/admin/course-expel', {
+          method: 'POST',
+          headers: getAdminHeaders(true),
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            userId: std.id,
+            courseId: moderationCourseId,
+            reason: moderationReason.trim(),
+            alsoPermanentBan: moderationAlsoPermBan,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.expelled) {
+          showToast(data.error || 'কোর্স থেকে বহিষ্কার করা যায়নি।');
+          return;
+        }
+        showToast(
+          `${std.user_metadata?.full_name || 'Student'}-কে "${courseTitle}" থেকে কোনো রিফান্ড ছাড়াই বহিষ্কার করা হয়েছে!`
+        );
+      } else {
+        const isPerm = moderationActionType === 'PERM_BAN';
+        const daysNum = Math.floor(Number(moderationBanDays) || 0);
+        if (!isPerm && (!Number.isFinite(daysNum) || daysNum < 1 || daysNum > 3650)) {
+          showToast('সাময়িক ব্যানের জন্য ১ থেকে ৩৬৫০ দিনের মধ্যে দিন লিখুন।');
+          setModeratingStudentKey(null);
+          return;
+        }
+        const res = await fetch('/api/payments/admin/course-ban', {
+          method: 'POST',
+          headers: getAdminHeaders(true),
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            userId: std.id,
+            courseId: moderationCourseId,
+            banType: isPerm ? 'PERMANENT' : 'TEMPORARY',
+            durationDays: isPerm ? undefined : daysNum,
+            reason: moderationReason.trim(),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.banned) {
+          showToast(data.error || 'কোর্স ব্যান প্রয়োগ করা যায়নি।');
+          return;
+        }
+        showToast(
+          isPerm
+            ? `${std.user_metadata?.full_name || 'Student'}-কে "${courseTitle}" কোর্স থেকে স্থায়ীভাবে ব্যান করা হয়েছে।`
+            : `${std.user_metadata?.full_name || 'Student'}-কে "${courseTitle}" কোর্স থেকে ${daysNum} দিনের জন্য ব্যান করা হয়েছে।`
+        );
+      }
+
+      setModerationReason('');
+      setModerationAlsoPermBan(false);
+      await Promise.all([
+        refreshServerEnrollments(),
+        refreshGroupVerifications(),
+      ]);
+    } catch {
+      showToast('অ্যাকশন সম্পন্ন করতে নেটওয়ার্ক সমস্যা হয়েছে।');
+    } finally {
+      setModeratingStudentKey(null);
+    }
+  };
+
+  const handleAdminQuickExpelNoRefund = async (std: any, en: any) => {
+    const cId = en.course_id || en.courseId;
+    if (!cId) return;
+    const actionKey = `${std.id}:${cId}`;
+    setModeratingStudentKey(actionKey);
+    try {
+      const res = await fetch('/api/payments/admin/course-expel', {
+        method: 'POST',
+        headers: getAdminHeaders(true),
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          userId: std.id,
+          courseId: cId,
+          reason: 'নীতিমালা ভঙ্গের কারণে কোনো রিফান্ড ছাড়াই কোর্স থেকে বহিষ্কার করা হয়েছে।',
+          alsoPermanentBan: false,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.expelled) {
+        showToast(data.error || 'বহিষ্কার করা যায়নি।');
+        return;
+      }
+      await Promise.all([refreshServerEnrollments(), refreshGroupVerifications()]);
+      showToast(`${en.course_title || en.course_name || 'Course'} থেকে রিফান্ড ছাড়াই বহিষ্কার করা হয়েছে!`);
+    } catch {
+      showToast('নেটওয়ার্ক সমস্যা হয়েছে।');
+    } finally {
+      setModeratingStudentKey(null);
+    }
+  };
+
+  const handleAdminCourseUnban = async (std: any, courseId: string) => {
+    const actionKey = `${std.id}:${courseId}`;
+    setModeratingStudentKey(actionKey);
+    try {
+      const res = await fetch('/api/payments/admin/course-unban', {
+        method: 'POST',
+        headers: getAdminHeaders(true),
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          userId: std.id,
+          courseId,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.unbanned) {
+        showToast(data.error || 'ব্যান প্রত্যাহার করা যায়নি।');
+        return;
+      }
+      await Promise.all([refreshServerEnrollments(), refreshGroupVerifications()]);
+      showToast('শিক্ষার্থীর কোর্স ব্যান সফলভাবে তুলে নেওয়া হয়েছে!');
+    } catch {
+      showToast('ব্যান প্রত্যাহার করতে নেটওয়ার্ক সমস্যা হয়েছে।');
+    } finally {
+      setModeratingStudentKey(null);
     }
   };
 
@@ -4630,8 +4788,122 @@ export default function AdminDashboard() {
                               </form>
                             </div>
 
+                            {/* Course Ban (Temporary / Permanent) & Expel Without Refund */}
+                            <form
+                              onSubmit={(e) => void handleAdminCourseModeration(e, std)}
+                              className="p-5 rounded-2xl bg-red-50/60 dark:bg-red-950/20 border border-red-200 dark:border-red-900/60 space-y-3"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <h5 className="text-xs font-black uppercase tracking-wider text-red-700 dark:text-red-300 flex items-center gap-1.5">
+                                    <Ban size={14} /> Course Ban &amp; Policy Expulsion (No Refund)
+                                  </h5>
+                                  <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 mt-0.5">
+                                    নীতিমালা না মানলে শিক্ষার্থীকে যেকোনো কোর্স থেকে সাময়িক/স্থায়ী ব্যান অথবা কোনো রিফান্ড ছাড়াই এনরোল করা কোর্স থেকে বের করে দিন।
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                                <select
+                                  required
+                                  value={moderationCourseId}
+                                  onChange={(e) => setModerationCourseId(e.target.value)}
+                                  className="sm:col-span-2 w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
+                                >
+                                  <option value="">-- কোর্স নির্বাচন করুন --</option>
+                                  {courses.map((c) => {
+                                    const isEnrolledHere = studentEnrollments.some(
+                                      (en) => (en.course_id || en.courseId) === c.id && en.status !== 'REVOKED'
+                                    );
+                                    return (
+                                      <option key={c.id} value={c.id}>
+                                        {c.title} {isEnrolledHere ? '(Enrolled)' : ''}
+                                      </option>
+                                    );
+                                  })}
+                                </select>
+
+                                <select
+                                  value={moderationActionType}
+                                  onChange={(e) =>
+                                    setModerationActionType(
+                                      e.target.value as 'TEMP_BAN' | 'PERM_BAN' | 'EXPEL_NO_REFUND'
+                                    )
+                                  }
+                                  className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
+                                >
+                                  <option value="TEMP_BAN">Temporary Ban (কয়েক দিন)</option>
+                                  <option value="PERM_BAN">Permanent Ban (স্থায়ী ব্যান)</option>
+                                  <option value="EXPEL_NO_REFUND">Expel from Course (No Refund)</option>
+                                </select>
+
+                                {moderationActionType === 'TEMP_BAN' ? (
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={3650}
+                                    required
+                                    value={moderationBanDays}
+                                    onChange={(e) => setModerationBanDays(e.target.value)}
+                                    placeholder="কত দিনের জন্য (যেমন: 7)"
+                                    className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white tabular-nums"
+                                  />
+                                ) : (
+                                  <input
+                                    type="text"
+                                    value={moderationReason}
+                                    onChange={(e) => setModerationReason(e.target.value)}
+                                    placeholder="নীতিমালা ভঙ্গের কারণ লিখুন..."
+                                    className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
+                                  />
+                                )}
+                              </div>
+
+                              {moderationActionType === 'TEMP_BAN' && (
+                                <input
+                                  type="text"
+                                  value={moderationReason}
+                                  onChange={(e) => setModerationReason(e.target.value)}
+                                  placeholder="সাময়িক ব্যানের কারণ লিখুন (ঐচ্ছিক)..."
+                                  className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
+                                />
+                              )}
+
+                              {moderationActionType === 'EXPEL_NO_REFUND' && (
+                                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-300 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={moderationAlsoPermBan}
+                                    onChange={(e) => setModerationAlsoPermBan(e.target.checked)}
+                                    className="w-4 h-4 rounded border-slate-300 text-red-600"
+                                  />
+                                  <span>বহিষ্কারের সাথে স্থায়ীভাবে ব্যান করুন (যাতে পুনরায় এনরোল করতে না পারে)</span>
+                                </label>
+                              )}
+
+                              <button
+                                type="submit"
+                                disabled={moderatingStudentKey === `${std.id}:${moderationCourseId}`}
+                                className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 disabled:opacity-50"
+                              >
+                                {moderatingStudentKey === `${std.id}:${moderationCourseId}` ? (
+                                  <Loader2 size={14} className="animate-spin" />
+                                ) : moderationActionType === 'EXPEL_NO_REFUND' ? (
+                                  <UserX size={14} />
+                                ) : (
+                                  <Ban size={14} />
+                                )}
+                                {moderationActionType === 'TEMP_BAN'
+                                  ? `Apply ${moderationBanDays || 0}-Day Course Ban`
+                                  : moderationActionType === 'PERM_BAN'
+                                  ? 'Apply Permanent Course Ban'
+                                  : 'Expel from Course (No Refund)'}
+                              </button>
+                            </form>
+
                             <div className="flex items-center justify-between">
-                               <h5 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Enrolled Courses ({studentEnrollments.length})</h5>
+                               <h5 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Enrolled &amp; Banned Courses ({studentEnrollments.length})</h5>
                                <div className="h-px flex-1 mx-6 bg-slate-50 dark:bg-slate-800"></div>
                             </div>
                             
@@ -4639,29 +4911,83 @@ export default function AdminDashboard() {
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 {studentEnrollments.map((en, enIdx) => {
                                   const enKey = en.enrollment_id || en.id || `${en.course_id || 'course'}-${enIdx}`;
+                                  const courseIdVal = en.course_id || en.courseId;
+                                  const isBannedEn = en.status === 'BANNED';
+                                  const isExpelledEn = en.status === 'REVOKED' && Boolean(en.expelledNoRefund);
+                                  const isModBusy = moderatingStudentKey === `${std.id}:${courseIdVal}`;
                                   return (
-                                  <div key={enKey} className="flex items-center justify-between gap-4 p-4 rounded-[1.5rem] border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50 group/item">
-                                     <div className="flex items-center gap-4">
-                                        <div className="w-12 h-12 bg-white dark:bg-slate-800 rounded-xl flex items-center justify-center text-blue-600 shadow-sm">
-                                           <BookOpen size={24} />
-                                        </div>
-                                        <div>
-                                           <p className="font-black text-slate-900 dark:text-white uppercase italic text-sm truncate max-w-[150px]">{en.course_title || en.course_name || 'Course'}</p>
-                                           <p className="text-[9px] font-bold text-slate-400 uppercase">
-                                             {en.enrolled_at ? String(en.enrolled_at).split('T')[0] : 'N/A'}
-                                             {en.gateway ? ` · ${en.gateway}` : ''}
-                                           </p>
-                                        </div>
+                                  <div
+                                    key={enKey}
+                                    className={`flex flex-col justify-between gap-3 p-4 rounded-[1.5rem] border bg-slate-50 dark:bg-slate-950/50 group/item ${
+                                      isBannedEn || isExpelledEn
+                                        ? 'border-red-200 dark:border-red-900/60'
+                                        : 'border-slate-100 dark:border-slate-800'
+                                    }`}
+                                  >
+                                     <div className="flex items-center justify-between gap-3">
+                                       <div className="flex items-center gap-3 min-w-0">
+                                          <div className={`w-11 h-11 bg-white dark:bg-slate-800 rounded-xl flex items-center justify-center shadow-sm shrink-0 ${isBannedEn || isExpelledEn ? 'text-red-500' : 'text-blue-600'}`}>
+                                             <BookOpen size={22} />
+                                          </div>
+                                          <div className="min-w-0">
+                                             <p className="font-black text-slate-900 dark:text-white uppercase italic text-sm truncate">{en.course_title || en.course_name || 'Course'}</p>
+                                             <p className="text-[9px] font-bold text-slate-400 uppercase">
+                                               {en.enrolled_at ? String(en.enrolled_at).split('T')[0] : 'N/A'}
+                                               {en.gateway ? ` · ${en.gateway}` : ''}
+                                             </p>
+                                             {isBannedEn ? (
+                                               <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded bg-red-100 dark:bg-red-950/80 text-red-700 dark:text-red-300 text-[9px] font-black uppercase">
+                                                 {en.banType === 'TEMPORARY' && en.bannedUntil
+                                                   ? `TEMP BAN until ${String(en.bannedUntil).split('T')[0]}`
+                                                   : 'PERMANENT BAN'}
+                                               </span>
+                                             ) : isExpelledEn ? (
+                                               <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded bg-red-100 dark:bg-red-950/80 text-red-700 dark:text-red-300 text-[9px] font-black uppercase">
+                                                 EXPELLED (NO REFUND)
+                                               </span>
+                                             ) : null}
+                                          </div>
+                                       </div>
+                                       <button 
+                                         type="button"
+                                         onClick={() => handleDownloadInvoice(en, std)}
+                                         disabled={!!downloading}
+                                         className="p-2.5 bg-white dark:bg-slate-800 text-slate-900 dark:text-white rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-900 hover:text-white transition-all disabled:opacity-50 shadow-sm shrink-0"
+                                         title="Download Invoice"
+                                       >
+                                         {downloading === `inv-${enKey}` ? <Loader2 size={15} className="animate-spin" /> : <FileText size={15} />}
+                                       </button>
                                      </div>
-                                     <button 
-                                       type="button"
-                                       onClick={() => handleDownloadInvoice(en, std)}
-                                       disabled={!!downloading}
-                                       className="p-3 bg-white dark:bg-slate-800 text-slate-900 dark:text-white rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-900 hover:text-white transition-all disabled:opacity-50 shadow-sm"
-                                       title="Download Invoice"
-                                     >
-                                       {downloading === `inv-${enKey}` ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}
-                                     </button>
+
+                                     {(en.banReason || en.revocationReason) && (
+                                       <p className="text-[10px] font-semibold text-red-600 dark:text-red-400">
+                                         কারণ: {en.banReason || en.revocationReason}
+                                       </p>
+                                     )}
+
+                                     <div className="flex flex-wrap items-center gap-2 pt-1">
+                                       {isBannedEn ? (
+                                         <button
+                                           type="button"
+                                           disabled={isModBusy}
+                                           onClick={() => void handleAdminCourseUnban(std, courseIdVal)}
+                                           className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black uppercase tracking-wider flex items-center gap-1 disabled:opacity-50"
+                                         >
+                                           {isModBusy ? <Loader2 size={12} className="animate-spin" /> : <RotateCcw size={12} />}
+                                           Unban / Restore
+                                         </button>
+                                       ) : !isExpelledEn ? (
+                                         <button
+                                           type="button"
+                                           disabled={isModBusy}
+                                           onClick={() => void handleAdminQuickExpelNoRefund(std, en)}
+                                           className="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-600 text-red-600 hover:text-white border border-red-200 hover:border-red-600 text-[10px] font-black uppercase tracking-wider flex items-center gap-1 transition-colors disabled:opacity-50"
+                                         >
+                                           {isModBusy ? <Loader2 size={12} className="animate-spin" /> : <UserX size={12} />}
+                                           Expel (No Refund)
+                                         </button>
+                                       ) : null}
+                                     </div>
                                   </div>
                                   );
                                 })}
