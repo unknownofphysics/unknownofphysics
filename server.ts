@@ -1,4 +1,5 @@
 import "dotenv/config";
+import fs from "node:fs";
 import express from "express";
 import path from "path";
 import { createApiApp } from "./src/server/app.ts";
@@ -11,13 +12,24 @@ import {
 } from "./src/server/storage/dataDir.ts";
 
 async function startServer() {
-  await hydrateAllFromCloud();
+  // Kick off cloud state hydration without blocking port binding on Render/Node
+  void hydrateAllFromCloud().catch((err) => {
+    console.warn("[Startup] Background cloud hydration warning:", err?.message || err);
+  });
+
   const app = createApiApp();
   const PORT = Number(process.env.PORT) || 3000;
 
+  const distPath = path.join(process.cwd(), "dist");
+  const hasBuiltDist = fs.existsSync(path.join(distPath, "index.html"));
+  const isProduction =
+    process.env.NODE_ENV === "production" ||
+    process.env.RENDER === "true" ||
+    (process.env.npm_lifecycle_event === "start" && hasBuiltDist);
+
   // Vite integration
   let vite: { middlewares: express.RequestHandler; close: () => Promise<void> } | null = null;
-  if (process.env.NODE_ENV !== "production") {
+  if (!isProduction) {
     process.env.DISABLE_HMR = process.env.DISABLE_HMR || "true";
     const { createServer: createViteServer } = await import("vite");
     vite = await createViteServer({
@@ -30,7 +42,6 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath, { maxAge: "1h" }));
     app.get("*", (_req, res) => {
       res.sendFile(path.join(distPath, "index.html"));

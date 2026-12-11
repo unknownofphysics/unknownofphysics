@@ -12,6 +12,7 @@ import {
 import { broadcastNotification } from '../notifications/store.ts';
 import { listAllEnrollments } from '../payments/store.ts';
 import {
+  ensureCloudMediaFileLocal,
   flushCloudSyncNow,
   getDataDir,
   notifyDataFileChanged,
@@ -680,7 +681,7 @@ function saveSiteCatalog(next: SiteCatalogState): void {
   }
 }
 
-function handleVideoStream(
+async function handleVideoStream(
   req: Request,
   res: Response,
   isHead: boolean,
@@ -693,7 +694,13 @@ function handleVideoStream(
   }
 
   const masterPath = path.resolve(VIDEOS_DIR, filename);
-  if (!masterPath.startsWith(VIDEOS_DIR + path.sep) || !fs.existsSync(masterPath)) {
+  if (!masterPath.startsWith(VIDEOS_DIR + path.sep)) {
+    return res.status(404).json({ error: 'Video not found' });
+  }
+  if (!fs.existsSync(masterPath)) {
+    await ensureCloudMediaFileLocal(`videos/${filename}`);
+  }
+  if (!fs.existsSync(masterPath)) {
     return res.status(404).json({ error: 'Video not found' });
   }
 
@@ -992,13 +999,19 @@ export function createCoursesRouter() {
     }
   );
 
-  router.get('/gallery-images/:filename', (req: Request, res: Response) => {
+  router.get('/gallery-images/:filename', async (req: Request, res: Response) => {
     const filename = String(req.params.filename || '');
     if (!SAFE_GALLERY_FILENAME_RE.test(filename)) {
       return res.status(400).json({ error: 'Invalid gallery image filename' });
     }
     const resolved = path.resolve(GALLERY_DIR, filename);
-    if (!resolved.startsWith(GALLERY_DIR + path.sep) || !fs.existsSync(resolved)) {
+    if (!resolved.startsWith(GALLERY_DIR + path.sep)) {
+      return res.status(404).json({ error: 'Gallery image not found' });
+    }
+    if (!fs.existsSync(resolved)) {
+      await ensureCloudMediaFileLocal(`gallery/${filename}`);
+    }
+    if (!fs.existsSync(resolved)) {
       return res.status(404).json({ error: 'Gallery image not found' });
     }
     const ext = path.extname(filename).toLowerCase();
@@ -1445,7 +1458,13 @@ export function createCoursesRouter() {
     const filename = extractUploadedMaterialFilename(material.file_url);
     if (filename) {
       const resolvedPath = path.resolve(MATERIALS_DIR, filename);
-      if (!resolvedPath.startsWith(MATERIALS_DIR + path.sep) || !fs.existsSync(resolvedPath)) {
+      if (!resolvedPath.startsWith(MATERIALS_DIR + path.sep)) {
+        return res.status(404).json({ error: 'PDF file not found on server' });
+      }
+      if (!fs.existsSync(resolvedPath)) {
+        await ensureCloudMediaFileLocal(`materials/${filename}`);
+      }
+      if (!fs.existsSync(resolvedPath)) {
         return res.status(404).json({ error: 'PDF file not found on server' });
       }
       const downloadName = `${material.title || 'lecture-sheet'}`
@@ -1535,7 +1554,13 @@ export function createCoursesRouter() {
     const filename = extractUploadedMaterialFilename(extraItem.url);
     if (filename) {
       const resolvedPath = path.resolve(MATERIALS_DIR, filename);
-      if (!resolvedPath.startsWith(MATERIALS_DIR + path.sep) || !fs.existsSync(resolvedPath)) {
+      if (!resolvedPath.startsWith(MATERIALS_DIR + path.sep)) {
+        return res.status(404).json({ error: 'PDF file not found on server' });
+      }
+      if (!fs.existsSync(resolvedPath)) {
+        await ensureCloudMediaFileLocal(`materials/${filename}`);
+      }
+      if (!fs.existsSync(resolvedPath)) {
         return res.status(404).json({ error: 'PDF file not found on server' });
       }
       const downloadName = `${extraItem.title || 'extra-sheet'}`

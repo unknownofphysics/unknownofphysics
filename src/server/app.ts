@@ -43,10 +43,22 @@ export function createApiApp(): express.Express {
 
   app.set("trust proxy", 1);
 
-  // Ensure Vercel cloud data hydration has completed before serving API routes
+  // Health check responds immediately so Render/cloud port & readiness probes never time out
+  app.get("/api/health", (_req, res) => {
+    res.json({
+      status: "ok",
+      message: "Unknown Of Physics API is running",
+      cloudStorage: getCloudSyncStatus(),
+    });
+  });
+
+  // Ensure cloud state hydration has completed (with bounded wait) before serving API routes
   app.use("/api", async (_req, _res, next) => {
     try {
-      await hydrateAllFromCloud();
+      await Promise.race([
+        hydrateAllFromCloud(),
+        new Promise<void>((resolve) => setTimeout(resolve, 6000)),
+      ]);
     } catch {
       // non-fatal; routes fall back to local dataDir
     }
@@ -106,14 +118,7 @@ export function createApiApp(): express.Express {
   // JSON parsing middleware
   app.use(express.json({ limit: "25mb" }));
 
-  // API Routes
-  app.get("/api/health", (_req, res) => {
-    res.json({
-      status: "ok",
-      message: "Unknown Of Physics API is running",
-      cloudStorage: getCloudSyncStatus(),
-    });
-  });
+  // API Routes (health registered above hydration middleware)
 
   app.all("/api/cron/expire-enrollments", async (req, res) => {
     if (!isAuthorizedCronRequest(req)) {

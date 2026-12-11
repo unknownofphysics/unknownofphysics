@@ -27,6 +27,7 @@ export function resetAllDataCaches(): void {
 
 export {
   hydrateAllFromCloud,
+  ensureCloudMediaFileLocal,
   flushCloudSyncNow,
   hasPendingCloudSync,
   notifyDataFileChanged,

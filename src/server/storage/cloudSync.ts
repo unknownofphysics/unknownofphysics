@@ -68,8 +68,25 @@ const syncedAuthHashes = new Map<string, string>();
 const studentAuthUidById = new Map<string, string>();
 const pendingUpserts = new Set<string>();
 const pendingDeletes = new Set<string>();
+const inFlightMediaDownloads = new Map<string, Promise<boolean>>();
+let backgroundMediaSyncPromise: Promise<void> | null = null;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let activeFlushPromise: Promise<void> | null = null;
+
+async function withCloudTimeout<T>(promise: PromiseLike<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      Promise.resolve(promise),
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 export function isServerlessRuntime(): boolean {
   return process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
@@ -1001,10 +1018,12 @@ export async function hydrateAllFromCloud(force = false): Promise<void> {
       const supabaseClient = getSupabaseAdminClient();
 
       if (supabaseClient) {
-        // === SUPABASE PRIMARY HYDRATION ===
-        const { data: rows, error: stateErr } = await supabaseClient
-          .from(STATE_TABLE)
-          .select('key, value_text');
+        // === SUPABASE PRIMARY HYDRATION (FAST STATE JSON ONLY) ===
+        const { data: rows, error: stateErr } = await withCloudTimeout(
+          supabaseClient.from(STATE_TABLE).select('key, value_text'),
+          8000,
+          'Supabase uop_app_state read'
+        );
 
         if (stateErr) {
           const msg = stateErr.message || '';
@@ -1061,10 +1080,11 @@ export async function hydrateAllFromCloud(force = false): Promise<void> {
 
         // Merge public.students table bidirectionally so student records are never lost
         try {
-          const { data: studentRows, error: studentsErr } = await supabaseClient
-            .from(STUDENTS_TABLE)
-            .select('*')
-            .eq('is_deleted', false);
+          const { data: studentRows, error: studentsErr } = await withCloudTimeout(
+            supabaseClient.from(STUDENTS_TABLE).select('*').eq('is_deleted', false),
+            6000,
+            'Supabase public.students read'
+          );
 
           if (!studentsErr && Array.isArray(studentRows)) {
             const studentsPath = resolveInsideDataDir('students-db.json');
@@ -1146,10 +1166,16 @@ export async function hydrateAllFromCloud(force = false): Promise<void> {
               .map(mapStudentToSupabaseRow)
               .filter(Boolean);
             if (rowsToPush.length > 0) {
-              await supabaseClient.from(STUDENTS_TABLE).upsert(rowsToPush, { onConflict: 'id' });
+              void Promise.resolve(supabaseClient.from(STUDENTS_TABLE).upsert(rowsToPush, { onConflict: 'id' })).catch(
+                () => undefined
+              );
             }
 
-            await syncAllStudentsToSupabaseAuth(supabaseClient, mergedList);
+            if (!isServerlessRuntime()) {
+              setTimeout(() => {
+                void syncAllStudentsToSupabaseAuth(supabaseClient, mergedList).catch(() => undefined);
+              }, 1500).unref?.();
+            }
           }
         } catch (studentsSyncErr: any) {
           console.warn(
@@ -1158,77 +1184,33 @@ export async function hydrateAllFromCloud(force = false): Promise<void> {
           );
         }
 
-        // Sync admin accounts to public.admins & Supabase Auth
-        try {
-          const adminPath = resolveInsideDataDir('admin-auth.json');
-          if (adminPath && fs.existsSync(adminPath)) {
-            const adminParsed = JSON.parse(fs.readFileSync(adminPath, 'utf8'));
-            await syncAdminsToSupabaseAuth(supabaseClient, adminParsed);
-          }
-        } catch (adminsSyncErr: any) {
-          console.warn(
-            '[SupabaseSync] public.admins sync skipped:',
-            adminsSyncErr?.message || adminsSyncErr
-          );
-        }
-
-        // Hydrate media from Supabase Storage bucket uop-media
-        await ensureSupabaseMediaBucket(supabaseClient);
-        if (bucketEnsured) {
-          for (const folder of TRACKED_MEDIA_FOLDERS) {
-            const folderDir = path.resolve(dataDir, folder);
-            if (!fs.existsSync(folderDir)) fs.mkdirSync(folderDir, { recursive: true });
-
-            const { data: remoteFiles, error: listErr } = await supabaseClient.storage
-              .from(MEDIA_BUCKET)
-              .list(folder, { limit: 1000 });
-
-            const remoteNames = new Set<string>();
-            if (!listErr && Array.isArray(remoteFiles)) {
-              for (const entry of remoteFiles) {
-                if (!entry?.name || entry.name.startsWith('.') || entry.name === '_chunks') continue;
-                const rel = `${folder}/${entry.name}`;
-                if (!isTrackedMediaKey(rel)) continue;
-                remoteNames.add(entry.name);
-
-                const dest = resolveInsideDataDir(rel);
-                if (!dest || fs.existsSync(dest)) continue;
-
-                const { data: blobData, error: dlErr } = await supabaseClient.storage
-                  .from(MEDIA_BUCKET)
-                  .download(rel);
-                if (!dlErr && blobData) {
-                  const buf = Buffer.from(await blobData.arrayBuffer());
-                  fs.writeFileSync(dest, buf);
-                  syncedHashes.set(rel, sha1(buf));
-                  pulledAny = true;
-                }
-              }
-            }
-
+        // Run admin auth sync & bulk media downloads asynchronously in background so server boot/routes never block
+        if (!isServerlessRuntime()) {
+          setTimeout(() => {
             try {
-              const localEntries = fs.readdirSync(folderDir, { withFileTypes: true });
-              for (const localEntry of localEntries) {
-                if (!localEntry.isFile() || remoteNames.has(localEntry.name)) continue;
-                const rel = `${folder}/${localEntry.name}`;
-                if (isTrackedMediaKey(rel)) backfillKeys.push(rel);
+              const adminPath = resolveInsideDataDir('admin-auth.json');
+              if (adminPath && fs.existsSync(adminPath)) {
+                const adminParsed = JSON.parse(fs.readFileSync(adminPath, 'utf8'));
+                void syncAdminsToSupabaseAuth(supabaseClient, adminParsed).catch(() => undefined);
               }
             } catch {
               // ignore
             }
-          }
+            void hydrateMediaFromCloudInBackground().catch(() => undefined);
+          }, 800).unref?.();
         }
       } else {
-        // === VERCEL KV / BLOB FALLBACK HYDRATION ===
+        // === VERCEL KV / BLOB FALLBACK HYDRATION (FAST STATE JSON ONLY) ===
         const remoteMap = new Map<string, string>();
         const keys = Array.from(TRACKED_STATE_FILES);
 
         if (cfg.kvConfigured) {
           const kvKeys = keys.map((k) => `${KV_STATE_PREFIX}${k}`);
-          const values = await kvCommand<(string | null)[]>(cfg.kvUrl, cfg.kvToken, [
-            'MGET',
-            ...kvKeys,
-          ]);
+          const values = await withCloudTimeout(
+            kvCommand<(string | null)[]>(cfg.kvUrl, cfg.kvToken, ['MGET', ...kvKeys]),
+            6000,
+            'Vercel KV MGET'
+          );
           if (Array.isArray(values)) {
             keys.forEach((key, idx) => {
               const val = values[idx];
@@ -1240,15 +1222,23 @@ export async function hydrateAllFromCloud(force = false): Promise<void> {
         }
 
         if (cfg.blobConfigured) {
-          const listed = await list({
-            prefix: VERCEL_STATE_PREFIX,
-            limit: 1000,
-            token: cfg.blobToken,
-          });
+          const listed = await withCloudTimeout(
+            list({
+              prefix: VERCEL_STATE_PREFIX,
+              limit: 1000,
+              token: cfg.blobToken,
+            }),
+            6000,
+            'Vercel Blob list state'
+          );
           for (const item of listed.blobs || []) {
             const key = item.pathname.slice(VERCEL_STATE_PREFIX.length);
             if (!isTrackedStateKey(key) || remoteMap.has(key)) continue;
-            const buf = await blobGetBufferWithAutoAccess(item.pathname, cfg.blobToken);
+            const buf = await withCloudTimeout(
+              blobGetBufferWithAutoAccess(item.pathname, cfg.blobToken),
+              5000,
+              `Vercel Blob get ${key}`
+            );
             if (!buf) continue;
             const decrypted = decryptStateFromBlob(buf.toString('utf8'), cfg.blobToken);
             if (decrypted !== null) remoteMap.set(key, decrypted);
@@ -1285,32 +1275,10 @@ export async function hydrateAllFromCloud(force = false): Promise<void> {
           if (localPath && fs.existsSync(localPath)) backfillKeys.push(key);
         }
 
-        if (cfg.blobConfigured) {
-          for (const folder of TRACKED_MEDIA_FOLDERS) {
-            const folderDir = path.resolve(dataDir, folder);
-            if (!fs.existsSync(folderDir)) fs.mkdirSync(folderDir, { recursive: true });
-            const listed = await list({
-              prefix: `${VERCEL_MEDIA_PREFIX}${folder}/`,
-              limit: 1000,
-              token: cfg.blobToken,
-            });
-            const remoteNames = new Set<string>();
-            for (const blob of listed.blobs || []) {
-              const rel = blob.pathname.slice(VERCEL_MEDIA_PREFIX.length);
-              if (!isTrackedMediaKey(rel)) continue;
-              const fileName = rel.slice(`${folder}/`.length);
-              if (!fileName || fileName.includes('/')) continue;
-              remoteNames.add(fileName);
-              const dest = resolveInsideDataDir(rel);
-              if (!dest || fs.existsSync(dest)) continue;
-              const buf = await blobGetBufferWithAutoAccess(blob.pathname, cfg.blobToken);
-              if (buf) {
-                fs.writeFileSync(dest, buf);
-                syncedHashes.set(rel, sha1(buf));
-                pulledAny = true;
-              }
-            }
-          }
+        if (!isServerlessRuntime() && cfg.blobConfigured) {
+          setTimeout(() => {
+            void hydrateMediaFromCloudInBackground().catch(() => undefined);
+          }, 800).unref?.();
         }
         lastSyncError = null;
       }
@@ -1339,6 +1307,172 @@ export async function hydrateAllFromCloud(force = false): Promise<void> {
   } finally {
     hydrationPromise = null;
   }
+}
+
+export async function ensureCloudMediaFileLocal(relPath: string): Promise<boolean> {
+  const rel = normalizeRelPath(relPath);
+  if (!isTrackedMediaKey(rel)) return false;
+
+  const dest = resolveInsideDataDir(rel);
+  if (!dest) return false;
+  if (fs.existsSync(dest)) return true;
+
+  const cfg = getCloudStorageConfig();
+  if (!cfg.configured) return false;
+
+  const existing = inFlightMediaDownloads.get(rel);
+  if (existing) return existing;
+
+  const downloadPromise = (async (): Promise<boolean> => {
+    try {
+      const parent = path.dirname(dest);
+      if (!fs.existsSync(parent)) fs.mkdirSync(parent, { recursive: true });
+
+      const supabaseClient = getSupabaseAdminClient();
+      if (supabaseClient) {
+        await ensureSupabaseMediaBucket(supabaseClient);
+        if (!bucketEnsured) return false;
+        const { data: blobData, error: dlErr } = await withCloudTimeout(
+          supabaseClient.storage.from(MEDIA_BUCKET).download(rel),
+          30000,
+          `Supabase media download ${rel}`
+        );
+        if (!dlErr && blobData) {
+          const buf = Buffer.from(await blobData.arrayBuffer());
+          const tmpDest = `${dest}.${process.pid}.dl.tmp`;
+          fs.writeFileSync(tmpDest, buf);
+          fs.renameSync(tmpDest, dest);
+          syncedHashes.set(rel, sha1(buf));
+          return true;
+        }
+        return false;
+      }
+
+      if (cfg.blobConfigured) {
+        const buf = await withCloudTimeout(
+          blobGetBufferWithAutoAccess(`${VERCEL_MEDIA_PREFIX}${rel}`, cfg.blobToken),
+          30000,
+          `Vercel Blob media download ${rel}`
+        );
+        if (buf) {
+          const tmpDest = `${dest}.${process.pid}.dl.tmp`;
+          fs.writeFileSync(tmpDest, buf);
+          fs.renameSync(tmpDest, dest);
+          syncedHashes.set(rel, sha1(buf));
+          return true;
+        }
+      }
+
+      if (cfg.kvConfigured) {
+        const b64 = await withCloudTimeout(
+          kvCommand<string | null>(cfg.kvUrl, cfg.kvToken, ['GET', `${KV_MEDIA_PREFIX}${rel}`]),
+          10000,
+          `Vercel KV media download ${rel}`
+        );
+        if (typeof b64 === 'string' && b64.length > 0) {
+          const buf = Buffer.from(b64, 'base64');
+          const tmpDest = `${dest}.${process.pid}.dl.tmp`;
+          fs.writeFileSync(tmpDest, buf);
+          fs.renameSync(tmpDest, dest);
+          syncedHashes.set(rel, sha1(buf));
+          return true;
+        }
+      }
+      return false;
+    } catch {
+      return fs.existsSync(dest);
+    } finally {
+      inFlightMediaDownloads.delete(rel);
+    }
+  })();
+
+  inFlightMediaDownloads.set(rel, downloadPromise);
+  return downloadPromise;
+}
+
+async function hydrateMediaFromCloudInBackground(): Promise<void> {
+  if (backgroundMediaSyncPromise) return backgroundMediaSyncPromise;
+  const cfg = getCloudStorageConfig();
+  if (!cfg.configured) return;
+
+  backgroundMediaSyncPromise = (async () => {
+    const dataDir = path.resolve(getDataDir());
+    try {
+      const supabaseClient = getSupabaseAdminClient();
+      if (supabaseClient) {
+        await ensureSupabaseMediaBucket(supabaseClient);
+        if (!bucketEnsured) return;
+        for (const folder of TRACKED_MEDIA_FOLDERS) {
+          const folderDir = path.resolve(dataDir, folder);
+          if (!fs.existsSync(folderDir)) fs.mkdirSync(folderDir, { recursive: true });
+          const { data: remoteFiles, error: listErr } = await withCloudTimeout(
+            supabaseClient.storage.from(MEDIA_BUCKET).list(folder, { limit: 1000 }),
+            15000,
+            `Supabase media list ${folder}`
+          );
+          const remoteNames = new Set<string>();
+          if (!listErr && Array.isArray(remoteFiles)) {
+            for (const entry of remoteFiles) {
+              if (!entry?.name || entry.name.startsWith('.') || entry.name === '_chunks') continue;
+              const rel = `${folder}/${entry.name}`;
+              if (!isTrackedMediaKey(rel)) continue;
+              remoteNames.add(entry.name);
+              const dest = resolveInsideDataDir(rel);
+              if (dest && !fs.existsSync(dest)) {
+                await ensureCloudMediaFileLocal(rel);
+              }
+            }
+          }
+          try {
+            const localEntries = fs.readdirSync(folderDir, { withFileTypes: true });
+            for (const localEntry of localEntries) {
+              if (!localEntry.isFile() || remoteNames.has(localEntry.name)) continue;
+              const rel = `${folder}/${localEntry.name}`;
+              if (isTrackedMediaKey(rel)) {
+                pendingUpserts.add(rel);
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+        if (pendingUpserts.size > 0) scheduleFlush();
+        return;
+      }
+
+      if (cfg.blobConfigured) {
+        for (const folder of TRACKED_MEDIA_FOLDERS) {
+          const folderDir = path.resolve(dataDir, folder);
+          if (!fs.existsSync(folderDir)) fs.mkdirSync(folderDir, { recursive: true });
+          const listed = await withCloudTimeout(
+            list({
+              prefix: `${VERCEL_MEDIA_PREFIX}${folder}/`,
+              limit: 1000,
+              token: cfg.blobToken,
+            }),
+            15000,
+            `Vercel Blob media list ${folder}`
+          );
+          for (const blob of listed.blobs || []) {
+            const rel = blob.pathname.slice(VERCEL_MEDIA_PREFIX.length);
+            if (!isTrackedMediaKey(rel)) continue;
+            const fileName = rel.slice(`${folder}/`.length);
+            if (!fileName || fileName.includes('/')) continue;
+            const dest = resolveInsideDataDir(rel);
+            if (dest && !fs.existsSync(dest)) {
+              await ensureCloudMediaFileLocal(rel);
+            }
+          }
+        }
+      }
+    } catch (err: any) {
+      console.warn('[CloudSync] Background media sync warning:', err?.message || err);
+    } finally {
+      backgroundMediaSyncPromise = null;
+    }
+  })();
+
+  return backgroundMediaSyncPromise;
 }
 
 async function performSingleUpsert(rel: string): Promise<void> {

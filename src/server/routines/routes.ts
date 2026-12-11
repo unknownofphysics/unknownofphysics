@@ -4,7 +4,10 @@ import crypto from 'node:crypto';
 import express, { type Request, type Response } from 'express';
 import { requireFullAdminAuth } from '../admin/authRoutes.ts';
 import { broadcastNotification } from '../notifications/store.ts';
-import { notifyDataFileChanged } from '../storage/dataDir.ts';
+import {
+  ensureCloudMediaFileLocal,
+  notifyDataFileChanged,
+} from '../storage/dataDir.ts';
 import {
   ROUTINES_FILES_DIR,
   createRoutine,
@@ -146,13 +149,19 @@ export function createRoutinesRouter() {
   });
 
   // Serve stored routine files cleanly
-  router.get('/files/:filename', (req: Request, res: Response) => {
+  router.get('/files/:filename', async (req: Request, res: Response) => {
     const filename = String(req.params.filename || '');
     if (!SAFE_ROUTINE_FILE_RE.test(filename)) {
       return res.status(400).json({ error: 'Invalid routine filename' });
     }
     const resolved = path.resolve(ROUTINES_FILES_DIR, filename);
-    if (!resolved.startsWith(ROUTINES_FILES_DIR + path.sep) || !fs.existsSync(resolved)) {
+    if (!resolved.startsWith(ROUTINES_FILES_DIR + path.sep)) {
+      return res.status(404).json({ error: 'Routine file not found' });
+    }
+    if (!fs.existsSync(resolved)) {
+      await ensureCloudMediaFileLocal(`routines/${filename}`);
+    }
+    if (!fs.existsSync(resolved)) {
       return res.status(404).json({ error: 'Routine file not found' });
     }
     const ext = path.extname(filename).toLowerCase();

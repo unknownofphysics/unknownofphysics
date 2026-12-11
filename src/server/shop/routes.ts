@@ -6,6 +6,7 @@ import { broadcastNotification } from '../notifications/store.ts';
 import { dispatchCustomSms } from '../otp/senderConfig.ts';
 import { calculatePromoPricing, getCouponsState } from '../payments/store.ts';
 import { findStudentById } from '../students/authStore.ts';
+import { ensureCloudMediaFileLocal } from '../storage/dataDir.ts';
 import {
   type BookOrderFormat,
   type BookPaymentMethod,
@@ -80,12 +81,16 @@ export function createShopRouter() {
   });
 
   // Public: Serve ONLY book covers (cov_*) and free sample preview pages (prev_*) — NEVER private ebk_* PDFs
-  router.get('/assets/:filename', (req: Request, res: Response) => {
+  router.get('/assets/:filename', async (req: Request, res: Response) => {
     const filename = String(req.params.filename || '').trim();
     if (!filename.startsWith('cov_') && !filename.startsWith('prev_')) {
       return res.status(403).json({ error: 'Access denied for requested asset' });
     }
-    const resolved = resolveBookMediaPath(filename);
+    let resolved = resolveBookMediaPath(filename);
+    if (!resolved) {
+      await ensureCloudMediaFileLocal(`books/${filename}`);
+      resolved = resolveBookMediaPath(filename);
+    }
     if (!resolved) {
       return res.status(404).json({ error: 'Asset not found' });
     }
@@ -285,7 +290,7 @@ export function createShopRouter() {
   });
 
   // Protected E-Book PDF access: unlocks ONLY for PAID orders (or authenticated Full Admin preview)
-  router.get('/books/:bookId/ebook', (req: Request, res: Response) => {
+  router.get('/books/:bookId/ebook', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, private');
     const bookId = String(req.params.bookId || '').trim();
     const userId = typeof req.query.userId === 'string' ? req.query.userId.trim() : '';
@@ -304,7 +309,11 @@ export function createShopRouter() {
       return res.status(404).json({ error: 'E-Book PDF ফাইল খুঁজে পাওয়া যায়নি।' });
     }
 
-    const resolved = resolveBookMediaPath(book.ebookPdfFile);
+    let resolved = resolveBookMediaPath(book.ebookPdfFile);
+    if (!resolved) {
+      await ensureCloudMediaFileLocal(`books/${book.ebookPdfFile}`);
+      resolved = resolveBookMediaPath(book.ebookPdfFile);
+    }
     if (!resolved || !fs.existsSync(resolved)) {
       return res.status(404).json({ error: 'E-Book PDF ফাইল সার্ভারে পাওয়া যায়নি।' });
     }
