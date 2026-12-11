@@ -69,12 +69,19 @@ export const InvoiceTemplate = React.forwardRef<HTMLDivElement, InvoiceProps>(
     return (
       <div
         ref={ref}
-        className="w-[800px] bg-white text-slate-900 font-sans border border-slate-200 overflow-hidden"
+        className="w-[800px] bg-white text-slate-900 font-sans border border-slate-200 shadow-2xl overflow-hidden"
       >
-        {/* Top Editorial Band */}
-        <div className="bg-slate-950 text-white px-11 py-9 flex items-start justify-between gap-6 border-b-4 border-blue-600">
+        {/* Subtle Gold & Cobalt Top Foil Line */}
+        <div className="h-1.5 w-full bg-[#0f172a] flex">
+          <div className="w-1/3 h-full bg-[#2563eb]" />
+          <div className="w-1/3 h-full bg-[#f59e0b]" />
+          <div className="w-1/3 h-full bg-[#1d4ed8]" />
+        </div>
+
+        {/* Top Luxury Editorial Header */}
+        <div className="bg-[#090d1a] text-white px-11 py-9 flex items-center justify-between gap-6 border-b border-[#1e293b]">
           <div className="flex items-center gap-4">
-            <div className="w-14 h-14 bg-white rounded-2xl flex items-center justify-center shrink-0 overflow-hidden border border-slate-700 p-1">
+            <div className="w-16 h-16 bg-white rounded-2xl flex items-center justify-center shrink-0 overflow-hidden border-2 border-[#f59e0b]/60 p-1.5 shadow-lg">
               {resolvedLogo ? (
                 <img
                   src={resolvedLogo}
@@ -86,61 +93,65 @@ export const InvoiceTemplate = React.forwardRef<HTMLDivElement, InvoiceProps>(
               )}
             </div>
             <div>
-              <h1 className="text-2xl font-extrabold tracking-tight uppercase">
+              <p className="text-[10px] font-extrabold uppercase tracking-[0.28em] text-[#fbbf24]">
+                Education For The Next Generation
+              </p>
+              <h1 className="text-[24px] font-black tracking-tight uppercase text-white leading-tight mt-0.5">
                 Unknown Of Physics
               </h1>
-              <p className="text-xs font-semibold text-blue-300 tracking-wide mt-0.5">
-                {mailText} · {phoneText}
+              <p className="text-xs font-medium text-slate-300 tracking-wide mt-1">
+                {mailText} &nbsp;·&nbsp; {phoneText}
               </p>
             </div>
           </div>
 
-          <div className="text-right">
-            <p className="text-[11px] font-bold uppercase tracking-[0.25em] text-blue-400">
+          <div className="text-right shrink-0">
+            <span className="inline-block text-[10px] font-extrabold uppercase tracking-[0.24em] text-[#93c5fd] bg-[#172554]/80 border border-[#1d4ed8] px-3 py-1 rounded-md">
               Official Payment Receipt
-            </p>
-            <h2 className="text-3xl font-extrabold tracking-tight text-white mt-0.5">
+            </span>
+            <h2 className="text-[28px] font-black tracking-tight text-white mt-2 leading-none tabular-nums">
               INVOICE #{safeInvoiceNo}
             </h2>
-            <p className="text-xs text-slate-300 font-medium mt-1 tabular-nums">
-              Issued: {date || new Date().toISOString().split('T')[0]}
+            <p className="text-xs text-slate-400 font-semibold mt-1.5 tabular-nums">
+              Issued Date: {date || new Date().toISOString().split('T')[0]}
             </p>
           </div>
         </div>
 
         {/* Body */}
-        <div className="px-11 py-9 space-y-8">
-          <div className="grid grid-cols-2 gap-8 pb-7 border-b border-slate-200">
-            <div className="space-y-2">
-              <p className="text-[11px] font-bold uppercase tracking-widest text-blue-600">
+        <div className="px-11 py-9 space-y-7 bg-white">
+          {/* Student & Transaction Dual Cards */}
+          <div className="grid grid-cols-2 gap-6">
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 px-6 py-5 space-y-1.5">
+              <p className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-blue-700">
                 Billed To (Student)
               </p>
-              <p className="text-xl font-extrabold text-slate-900 tracking-tight">
+              <p className="text-[22px] font-black text-slate-950 tracking-tight leading-snug">
                 {studentName || 'Student'}
               </p>
-              <div className="flex items-center gap-2 text-slate-600 text-xs font-semibold tabular-nums">
-                <Hash size={13} className="text-blue-600" />
+              <div className="flex items-center gap-2 text-slate-700 text-xs font-bold tabular-nums pt-0.5">
+                <Hash size={13} className="text-blue-600 shrink-0" />
                 <span>Student Roll: {studentId || 'UOP-STUDENT'}</span>
               </div>
             </div>
 
-            <div className="text-right space-y-2">
-              <p className="text-[11px] font-bold uppercase tracking-widest text-blue-600">
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 px-6 py-5 text-right space-y-2">
+              <p className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-blue-700">
                 Transaction &amp; Method
               </p>
-              <p className="text-sm font-bold text-slate-800">
+              <p className="text-sm font-extrabold text-slate-900">
                 Gateway: {gateway || (isFree ? 'FREE_ENROLL' : 'ONLINE_GATEWAY')}
               </p>
-              <p className="text-xs font-mono font-bold text-slate-700 bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-lg inline-block">
+              <p className="text-xs font-mono font-bold text-slate-800 bg-white border border-slate-300 px-3 py-1.5 rounded-lg inline-block">
                 TRX: {transactionId || id}
               </p>
             </div>
           </div>
 
           {(gateway === 'OFFLINE' || Boolean(enrolledByAdminEmail)) && (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/75 px-5 py-3.5 flex items-center justify-between gap-4">
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 px-6 py-4 flex items-center justify-between gap-4">
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-800">
                   Offline Paid &amp; Enrolled Via Admin
                 </p>
                 <p className="text-[11px] text-slate-600 mt-0.5">
@@ -150,55 +161,56 @@ export const InvoiceTemplate = React.forwardRef<HTMLDivElement, InvoiceProps>(
                   <strong>{enrolledByAdminEmail || 'Admin Panel'}</strong>
                 </p>
               </div>
-              <span className="shrink-0 text-[10px] font-black uppercase tracking-widest bg-emerald-600 text-white px-3 py-1.5 rounded-lg">
+              <span className="shrink-0 text-[10px] font-black uppercase tracking-widest bg-emerald-600 text-white px-3.5 py-1.5 rounded-lg">
                 Offline Verified
               </span>
             </div>
           )}
 
-          <div>
+          {/* Premium Course Card Table — ONLY Course Name with Bold Upgraded Display Font */}
+          <div className="rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
             <table className="w-full border-collapse">
               <thead>
-                <tr className="border-b-2 border-slate-200 text-[11px] font-bold uppercase tracking-widest text-slate-500">
-                  <th className="text-left pb-3">Course / Enrollment Description</th>
-                  <th className="text-center pb-3">Access</th>
-                  <th className="text-right pb-3">Amount</th>
+                <tr className="bg-[#0f172a] text-[10px] font-extrabold uppercase tracking-[0.22em] text-slate-300">
+                  <th className="text-left px-6 py-3.5">Course Title</th>
+                  <th className="text-center px-4 py-3.5">Access</th>
+                  <th className="text-right px-6 py-3.5">Amount</th>
                 </tr>
               </thead>
               <tbody>
-                <tr className="border-b border-slate-100">
-                  <td className="py-5 pr-4">
-                    <p className="text-base font-extrabold text-slate-900">
+                <tr className="bg-white">
+                  <td className="px-6 py-6 align-middle border-l-4 border-blue-600">
+                    <p className="text-[22px] leading-snug font-black tracking-tight text-slate-950">
                       {courseName}
                     </p>
-                    <p className="text-xs text-slate-500 mt-1">
-                      Full Digital Classroom, Lecture Notes PDF, Live &amp; Practice Exams &amp; Private Group Access
-                    </p>
                   </td>
-                  <td className="py-5 text-center text-xs font-bold text-emerald-700">
-                    Active
+                  <td className="px-4 py-6 text-center align-middle">
+                    <span className="inline-block text-[11px] font-black uppercase tracking-wider text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-md">
+                      Active
+                    </span>
                   </td>
-                  <td className="py-5 text-right text-lg font-extrabold text-slate-900 tabular-nums">
+                  <td className="px-6 py-6 text-right align-middle text-[22px] font-black text-slate-950 tabular-nums whitespace-nowrap">
                     {displayAmount}
                   </td>
                 </tr>
               </tbody>
             </table>
+          </div>
 
-            <div className="mt-5 flex justify-end">
-              <div className="w-72 rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2">
-                <div className="flex justify-between text-xs text-slate-600 font-semibold">
-                  <span>Subtotal</span>
-                  <span className="tabular-nums">{displayAmount}</span>
-                </div>
-                <div className="flex justify-between items-baseline pt-2 border-t border-slate-200">
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                    Total Paid
-                  </span>
-                  <span className="text-2xl font-extrabold text-blue-600 tabular-nums">
-                    {displayAmount}
-                  </span>
-                </div>
+          {/* Luxury Summary Total Box */}
+          <div className="flex justify-end">
+            <div className="w-80 rounded-2xl border border-slate-200 bg-[#f8fafc] overflow-hidden shadow-sm">
+              <div className="px-5 py-3 flex justify-between items-center text-xs text-slate-600 font-bold border-b border-slate-200">
+                <span>Subtotal</span>
+                <span className="tabular-nums text-slate-800">{displayAmount}</span>
+              </div>
+              <div className="px-5 py-4 bg-[#090d1a] flex justify-between items-baseline">
+                <span className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#fbbf24]">
+                  Total Paid
+                </span>
+                <span className="text-[26px] font-black text-white tabular-nums leading-none">
+                  {displayAmount}
+                </span>
               </div>
             </div>
           </div>
@@ -256,14 +268,15 @@ export const InvoiceTemplate = React.forwardRef<HTMLDivElement, InvoiceProps>(
             </div>
           )}
 
+          {/* Verified Footer Seal */}
           <div className="bg-slate-50 px-6 py-4 rounded-xl border border-slate-200 flex items-center justify-between">
             <div className="flex items-center gap-2.5 text-emerald-700">
               <ShieldCheck size={20} />
-              <span className="font-bold text-xs uppercase tracking-wider">
+              <span className="font-extrabold text-xs uppercase tracking-wider">
                 Payment Verified &amp; Enrollment Active
               </span>
             </div>
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+            <p className="text-[10px] font-bold text-slate-500 uppercase tracking-[0.18em]">
               System Generated Official Receipt
             </p>
           </div>
