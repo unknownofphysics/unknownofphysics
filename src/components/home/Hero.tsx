@@ -3,7 +3,6 @@ import {
   ArrowRight,
   PlayCircle,
   BookOpen,
-  Award,
   ClipboardCheck,
   MessageSquare,
   Compass,
@@ -174,40 +173,6 @@ export default function Hero() {
                 রুটিন অনুযায়ী পড়াশোনা ট্র্যাকিং এবং লাইভ মেরিট পজিশন।
               </p>
             </div>
-          </div>
-        </div>
-
-        {/* Compact Action CTA Bar */}
-        <div className="mt-10 flex flex-col sm:flex-row items-center justify-between gap-4 p-5 sm:p-6 rounded-2xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800">
-          <div className="flex items-center gap-3 text-center sm:text-left">
-            <div className="hidden sm:flex w-11 h-11 rounded-xl bg-rose-600/10 text-rose-600 dark:text-rose-400 items-center justify-center shrink-0">
-              <Award className="w-5 h-5" />
-            </div>
-            <div>
-              <p className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                Unknown Of Physics — Education For The Next Generation
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                bKash, Nagad, ATM ও Bank পেমেন্ট সম্পন্ন হওয়ামাত্রই অটো ক্লাস আনলক এবং প্রাইভেট গ্রুপ অ্যাক্সেস।
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => navigate('/courses')}
-              className="px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl font-bold text-xs sm:text-sm inline-flex items-center gap-2 transition-colors whitespace-nowrap"
-            >
-              <span>সব কোর্স দেখুন</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/study-room')}
-              className="px-5 py-2.5 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-xs sm:text-sm hover:border-rose-400 transition-colors whitespace-nowrap"
-            >
-              Study Room খুলুন
-            </button>
           </div>
         </div>
       </div>

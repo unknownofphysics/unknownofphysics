@@ -54,7 +54,7 @@ interface Course {
 }
 
 type ServerEnrollmentStatus = 'ACTIVE' | 'EXPIRED' | 'REFUNDED' | 'REVOKED';
-type FolderView = 'ROOT' | CourseFolderType;
+type FolderView = 'ROOT' | CourseFolderType | 'ALL';
 
 const fallbackGradients: Record<string, string> = {
   blue: 'from-slate-900 to-blue-900',
@@ -85,13 +85,22 @@ export default function CoursesPage() {
   const { user } = useAuth();
 
   useEffect(() => {
+    const paramFolder = String(searchParams.get('folder') || '').toUpperCase();
     const paramCat = searchParams.get('category');
+
+    if (paramFolder === 'PAID' || paramFolder === 'FREE') {
+      setActiveFolder(paramFolder);
+    } else if (paramCat) {
+      setActiveFolder('ALL');
+    } else {
+      setActiveFolder('ROOT');
+    }
+
     if (paramCat) {
       const resolved = resolveCourseCategoryId(paramCat);
-      if (resolved) {
-        setActiveFolder('ALL' as any);
-        setActiveCategory(resolved);
-      }
+      setActiveCategory(resolved || 'ALL');
+    } else {
+      setActiveCategory('ALL');
     }
   }, [searchParams]);
 
@@ -209,14 +218,19 @@ export default function CoursesPage() {
     });
   }, [folderScopedCourses, activeCategory, searchQuery]);
 
-  const handleOpenFolder = (folder: CourseFolderType | 'ALL', categoryId: string = 'ALL') => {
-    setActiveFolder(folder as FolderView);
+  const handleOpenFolder = (folder: FolderView, categoryId: string = 'ALL') => {
+    const resolvedFolder: FolderView =
+      folder === 'ROOT' && categoryId !== 'ALL' ? 'ALL' : folder;
+    setActiveFolder(resolvedFolder);
     setActiveCategory(categoryId);
-    if (categoryId !== 'ALL') {
-      setSearchParams({ category: categoryId });
-    } else {
-      setSearchParams({});
+    const nextParams: Record<string, string> = {};
+    if (resolvedFolder === 'PAID' || resolvedFolder === 'FREE') {
+      nextParams.folder = resolvedFolder;
     }
+    if (categoryId !== 'ALL') {
+      nextParams.category = categoryId;
+    }
+    setSearchParams(nextParams);
   };
 
   const handleEnrollAction = async (course: Course) => {
@@ -353,135 +367,117 @@ export default function CoursesPage() {
             <Loader2 className="w-10 h-10 text-blue-600 animate-spin" />
           </div>
         ) : activeFolder === 'ROOT' && !isSearchingFromRoot ? (
-          /* Two Premium Primary Course Folders: FREE COURSE & PAID COURSE */
-          <section aria-label="Course folders" className="space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {/* Folder 1: FREE COURSE */}
-              <button
-                type="button"
-                onClick={() => handleOpenFolder('FREE')}
-                className="relative overflow-hidden text-left bg-gradient-to-br from-emerald-50/75 via-white to-white dark:from-emerald-950/35 dark:via-slate-900 dark:to-slate-900 rounded-3xl border border-emerald-200/80 dark:border-emerald-900/60 p-6 sm:p-7 hover:border-emerald-500 dark:hover:border-emerald-500 shadow-sm hover:shadow-xl hover:shadow-emerald-500/10 transition-all group flex flex-col justify-between gap-5"
-              >
-                <div aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-emerald-400 via-teal-500 to-emerald-600" />
-                <div className="flex items-start justify-between gap-4">
-                  <div className="w-14 sm:w-16 aspect-square p-1.5 rounded-2xl bg-white dark:bg-slate-800 border border-emerald-200/90 dark:border-emerald-800/70 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 overflow-hidden shadow-sm group-hover:scale-105 transition-transform">
-                    {siteSettings.freeFolderLogoUrl && !brokenImages['root_free'] ? (
-                      <img
-                        src={siteSettings.freeFolderLogoUrl}
-                        alt="FREE COURSE Logo"
-                        referrerPolicy="no-referrer"
-                        onError={() =>
-                          setBrokenImages((prev) => ({ ...prev, root_free: true }))
-                        }
-                        className="max-w-full max-h-full w-auto h-auto object-contain"
-                      />
-                    ) : (
-                      <Folder className="w-7 h-7" />
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 text-xs font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                    <span>Open Access</span>
-                    <ChevronRight className="w-5 h-5 text-emerald-600 dark:text-emerald-400 group-hover:translate-x-0.5 transition-transform shrink-0" />
-                  </div>
-                </div>
+          /* Root Level: ONLY PAID COURSE & FREE COURSE Square Folders (exact same card size as Class 6-HSC) */
+          <section aria-label="Paid and Free course folders" className="py-4">
+            <div className="flex flex-wrap justify-center gap-4 sm:gap-5">
+              {[
+                {
+                  type: 'PAID' as const,
+                  enLabel: 'PAID COURSE',
+                  bnLabel: 'পেইড কোর্স',
+                  count: paidCourses.length,
+                  logoUrl: String(siteSettings.paidFolderLogoUrl || '').trim(),
+                  topBar: 'from-rose-500 to-pink-600',
+                  accentText: 'text-rose-600 dark:text-rose-400',
+                  idleBg:
+                    'bg-rose-50 dark:bg-rose-950/50 border-rose-200/80 dark:border-rose-800/70 text-rose-600 dark:text-rose-400',
+                },
+                {
+                  type: 'FREE' as const,
+                  enLabel: 'FREE COURSE',
+                  bnLabel: 'ফ্রি কোর্স',
+                  count: freeCourses.length,
+                  logoUrl: String(siteSettings.freeFolderLogoUrl || '').trim(),
+                  topBar: 'from-emerald-500 to-teal-500',
+                  accentText: 'text-emerald-600 dark:text-emerald-400',
+                  idleBg:
+                    'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200/80 dark:border-emerald-800/70 text-emerald-600 dark:text-emerald-400',
+                },
+              ].map((folder) => {
+                const showLogo =
+                  Boolean(folder.logoUrl) && !brokenImages[`root_${folder.type}`];
+                return (
+                  <button
+                    key={folder.type}
+                    type="button"
+                    onClick={() => handleOpenFolder(folder.type)}
+                    className="relative w-[calc(50%-0.5rem)] sm:w-[218px] lg:w-[232px] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-500 flex flex-col justify-between text-left transition-all shadow-xs hover:shadow-md group overflow-hidden"
+                  >
+                    <div
+                      aria-hidden="true"
+                      className={`absolute inset-x-0 top-0 h-1 z-10 bg-gradient-to-r ${folder.topBar}`}
+                    />
+                    <div className="w-full px-3 sm:px-3.5 pt-3 pb-2 border-b border-slate-100 dark:border-slate-800 flex items-start justify-between gap-2 shrink-0 bg-white/95 dark:bg-slate-900/95">
+                      <span className="text-[11px] sm:text-xs font-extrabold text-slate-900 dark:text-white leading-snug text-left">
+                        {folder.enLabel}
+                      </span>
+                      <span
+                        className={`text-[11px] sm:text-xs font-extrabold leading-snug text-right ${folder.accentText}`}
+                      >
+                        {folder.bnLabel}
+                      </span>
+                    </div>
 
-                <div className="space-y-1.5">
-                  <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-emerald-600 dark:text-emerald-400">
-                    Foundation &amp; Open Library
-                  </p>
-                  <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
-                    FREE COURSE
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                    বিনামূল্যে সকল ফ্রি কোর্স, ভিডিও লেকচার, নোট ও প্র্যাকটিস এক্সাম এখানে পাবেন।
-                  </p>
-                </div>
+                    <div className="aspect-square w-full p-3 sm:p-3.5 flex items-center justify-center overflow-hidden bg-white dark:bg-slate-950/40 relative">
+                      {showLogo ? (
+                        <img
+                          src={folder.logoUrl}
+                          alt={`${folder.enLabel} Logo`}
+                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setBrokenImages((prev) => ({
+                              ...prev,
+                              [`root_${folder.type}`]: true,
+                            }))
+                          }
+                          className="max-w-full max-h-full w-auto h-auto object-contain group-hover:scale-[1.02] transition-transform duration-200"
+                        />
+                      ) : (
+                        <div
+                          className={`w-full h-full rounded-xl border flex items-center justify-center ${folder.idleBg}`}
+                        >
+                          <Folder className="w-12 h-12 sm:w-14 sm:h-14" />
+                        </div>
+                      )}
+                    </div>
 
-                <div className="pt-4 border-t border-emerald-100/80 dark:border-slate-800 flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300 tabular-nums">
-                  <span>{freeCourses.length} টি ফ্রি কোর্স</span>
-                  <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-                    <FolderOpen className="w-4 h-4" />
-                    ফোল্ডার খুলুন
-                  </span>
-                </div>
-              </button>
-
-              {/* Folder 2: PAID COURSE */}
-              <button
-                type="button"
-                onClick={() => handleOpenFolder('PAID')}
-                className="relative overflow-hidden text-left bg-gradient-to-br from-blue-50/80 via-white to-white dark:from-blue-950/40 dark:via-slate-900 dark:to-slate-900 rounded-3xl border border-blue-200/80 dark:border-blue-900/60 p-6 sm:p-7 hover:border-blue-500 dark:hover:border-blue-500 shadow-sm hover:shadow-xl hover:shadow-blue-500/10 transition-all group flex flex-col justify-between gap-5"
-              >
-                <div aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-blue-500 via-indigo-500 to-blue-700" />
-                <div className="flex items-start justify-between gap-4">
-                  <div className="w-14 sm:w-16 aspect-square p-1.5 rounded-2xl bg-white dark:bg-slate-800 border border-blue-200/90 dark:border-blue-800/70 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0 overflow-hidden shadow-sm group-hover:scale-105 transition-transform">
-                    {siteSettings.paidFolderLogoUrl && !brokenImages['root_paid'] ? (
-                      <img
-                        src={siteSettings.paidFolderLogoUrl}
-                        alt="PAID COURSE Logo"
-                        referrerPolicy="no-referrer"
-                        onError={() =>
-                          setBrokenImages((prev) => ({ ...prev, root_paid: true }))
-                        }
-                        className="max-w-full max-h-full w-auto h-auto object-contain"
-                      />
-                    ) : (
-                      <Folder className="w-7 h-7" />
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 text-xs font-bold text-blue-700 dark:text-blue-300 tabular-nums">
-                    <span>Premium Batch</span>
-                    <ChevronRight className="w-5 h-5 text-blue-600 dark:text-blue-400 group-hover:translate-x-0.5 transition-transform shrink-0" />
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-blue-600 dark:text-blue-400">
-                    Structured Academic &amp; Admission
-                  </p>
-                  <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
-                    PAID COURSE
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                    সকল প্রিমিয়াম পেইড কোর্স, বিষয় ও অধ্যায়ভিত্তিক ক্লাস এবং লাইভ পরীক্ষা।
-                  </p>
-                </div>
-
-                <div className="pt-4 border-t border-blue-100/80 dark:border-slate-800 flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300 tabular-nums">
-                  <span>{paidCourses.length} টি পেইড কোর্স</span>
-                  <span className="inline-flex items-center gap-1.5 text-blue-600 dark:text-blue-400">
-                    <FolderOpen className="w-4 h-4" />
-                    ফোল্ডার খুলুন
-                  </span>
-                </div>
-              </button>
+                    <div className="w-full px-3 sm:px-3.5 py-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums shrink-0 bg-white/95 dark:bg-slate-900/95">
+                      <span>{folder.count} টি কোর্স</span>
+                      <span className={`inline-flex items-center gap-0.5 ${folder.accentText}`}>
+                        খুলুন
+                        <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
-
-            {/* 5 Square Bilingual Class Category Folders on /courses */}
-            <div className="pt-4">
-              <div className="flex items-center justify-between gap-4 mb-4">
-                <div>
-                  <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-                    Course Categories (Class Six – HSC Science)
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    শ্রেণি অনুযায়ী স্কয়ার ফোল্ডারে ক্লিক করে সরাসরি কোর্স দেখুন ও এনরোল করুন।
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleOpenFolder('ALL', 'ALL')}
-                  className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
-                >
-                  সবগুলো একসাথে ({courses.length})
-                </button>
+          </section>
+        ) : (
+          <>
+            {/* Class 6 - HSC Science Square Folders inside Paid or Free Folder */}
+            <div className="mb-8 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  শ্রেণি নির্বাচন করুন (Class Six – HSC Science)
+                </p>
+                {activeCategory !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenFolder(activeFolder, 'ALL')}
+                    className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    সব শ্রেণির কোর্স দেখুন ({folderScopedCourses.length})
+                  </button>
+                )}
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
                 {COURSE_CATEGORIES.map((cat) => {
+                  const isActiveCat = activeCategory === cat.id;
                   const logoUrl = String(siteSettings.categoryLogos?.[cat.id] || '').trim();
-                  const showLogo = Boolean(logoUrl) && !brokenImages[`cat_root_${cat.id}`];
-                  const count = courses.filter(
+                  const showLogo = Boolean(logoUrl) && !brokenImages[`cat_in_${cat.id}`];
+                  const count = folderScopedCourses.filter(
                     (c) => resolveCourseCategoryId(c.category) === cat.id
                   ).length;
 
@@ -489,8 +485,15 @@ export default function CoursesPage() {
                     <button
                       key={cat.id}
                       type="button"
-                      onClick={() => handleOpenFolder('ALL', cat.id)}
-                      className="relative rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-500 flex flex-col justify-between text-left transition-all shadow-xs hover:shadow-md group overflow-hidden"
+                      onClick={() =>
+                        handleOpenFolder(activeFolder, isActiveCat ? 'ALL' : cat.id)
+                      }
+                      aria-pressed={isActiveCat}
+                      className={`relative rounded-2xl border flex flex-col justify-between text-left transition-all overflow-hidden group ${
+                        isActiveCat
+                          ? 'bg-blue-50/70 dark:bg-blue-950/40 border-blue-500 shadow-lg shadow-blue-500/10'
+                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-blue-500 shadow-xs hover:shadow-md'
+                      }`}
                     >
                       <div
                         aria-hidden="true"
@@ -500,7 +503,9 @@ export default function CoursesPage() {
                         <span className="text-[11px] sm:text-xs font-extrabold text-slate-900 dark:text-white leading-snug text-left">
                           {cat.enLabel}
                         </span>
-                        <span className={`text-[11px] sm:text-xs font-extrabold leading-snug text-right ${cat.textColor}`}>
+                        <span
+                          className={`text-[11px] sm:text-xs font-extrabold leading-snug text-right ${cat.textColor}`}
+                        >
                           {cat.bnLabel}
                         </span>
                       </div>
@@ -514,33 +519,37 @@ export default function CoursesPage() {
                             onError={() =>
                               setBrokenImages((prev) => ({
                                 ...prev,
-                                [`cat_root_${cat.id}`]: true,
+                                [`cat_in_${cat.id}`]: true,
                               }))
                             }
                             className="max-w-full max-h-full w-auto h-auto object-contain group-hover:scale-[1.02] transition-transform duration-200"
                           />
                         ) : (
                           <div className="w-full h-full rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 flex items-center justify-center">
-                            <Folder className={`w-12 h-12 sm:w-14 sm:h-14 ${cat.textColor}`} />
+                            {isActiveCat ? (
+                              <FolderOpen className={`w-12 h-12 sm:w-14 sm:h-14 ${cat.textColor}`} />
+                            ) : (
+                              <Folder className={`w-12 h-12 sm:w-14 sm:h-14 ${cat.textColor}`} />
+                            )}
                           </div>
                         )}
                       </div>
 
                       <div className="w-full px-3 sm:px-3.5 py-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums shrink-0 bg-white/95 dark:bg-slate-900/95">
                         <span>{count} টি কোর্স</span>
-                        <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                        <span className={isActiveCat ? 'text-blue-600 dark:text-blue-400' : ''}>
+                          {isActiveCat ? 'খোলা' : 'দেখুন'}
+                        </span>
                       </div>
                     </button>
                   );
                 })}
               </div>
             </div>
-          </section>
-        ) : (
-          <>
-            {/* Category Filter Tabs inside opened folder */}
-            {categories.length > 2 && (
-              <div className="flex flex-wrap items-center gap-2 mb-8">
+
+            {/* Extra custom category filter tabs if any custom categories exist */}
+            {categories.length > 2 && extraCategories.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 mb-6">
                 {categories.map((cat) => {
                   const meta = COURSE_CATEGORIES.find((c) => c.id === cat);
                   const label =
@@ -553,7 +562,7 @@ export default function CoursesPage() {
                     <button
                       key={cat}
                       type="button"
-                      onClick={() => setActiveCategory(cat)}
+                      onClick={() => handleOpenFolder(activeFolder, cat)}
                       className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                         activeCategory === cat
                           ? 'bg-slate-900 dark:bg-blue-600 text-white'

@@ -1012,11 +1012,23 @@ export default function AdminDashboard() {
       setSiteSettings((prev) => ({ ...prev, idCardBackLogoUrl: resolvedUrl }));
       showToast('ID Card Back Logo অটো-ফিট সেট হয়েছে (Save Settings চাপুন)।');
     } else if (targetType === 'FREE_FOLDER_LOGO') {
-      setSiteSettings((prev) => ({ ...prev, freeFolderLogoUrl: resolvedUrl }));
-      showToast('FREE COURSE Logo অটো-ফিট সেট হয়েছে (Save Settings চাপুন)।');
+      setSiteSettings((prev) => {
+        const nextSettings = { ...prev, freeFolderLogoUrl: resolvedUrl };
+        saveData('restored_settings', nextSettings);
+        pushServerCatalog({ settings: nextSettings });
+        window.dispatchEvent(new Event('uop-settings-updated'));
+        return nextSettings;
+      });
+      showToast('FREE COURSE Logo অটো-ফিট সেট ও সংরক্ষিত হয়েছে!');
     } else if (targetType === 'PAID_FOLDER_LOGO') {
-      setSiteSettings((prev) => ({ ...prev, paidFolderLogoUrl: resolvedUrl }));
-      showToast('PAID COURSE Logo অটো-ফিট সেট হয়েছে (Save Settings চাপুন)।');
+      setSiteSettings((prev) => {
+        const nextSettings = { ...prev, paidFolderLogoUrl: resolvedUrl };
+        saveData('restored_settings', nextSettings);
+        pushServerCatalog({ settings: nextSettings });
+        window.dispatchEvent(new Event('uop-settings-updated'));
+        return nextSettings;
+      });
+      showToast('PAID COURSE Logo অটো-ফিট সেট ও সংরক্ষিত হয়েছে!');
     } else if (editingItem) {
       setEditingItem((prev: any) => (prev ? { ...prev, imageUrl: resolvedUrl } : prev));
       showToast('ছবি অটো-ফিট হয়ে সেট হয়েছে!');
@@ -2973,7 +2985,7 @@ export default function AdminDashboard() {
                   onClick={() => setShowCategoryLogoModal(true)}
                   className="flex items-center gap-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 px-4 py-3 rounded-xl font-bold hover:border-blue-500 transition-all text-xs tracking-wide whitespace-nowrap shrink-0"
                 >
-                  <ImageIcon size={15} className="text-blue-600 dark:text-blue-400" /> Category Logos
+                  <ImageIcon size={15} className="text-blue-600 dark:text-blue-400" /> Folder &amp; Category Logos
                 </button>
                 <button
                   onClick={() =>
@@ -8363,10 +8375,10 @@ function doPost(e) {
             <div className="flex items-center justify-between gap-4">
               <div>
                 <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-                  Course Category Logos (Class Six – HSC Science)
+                  Folder &amp; Category Logos (PAID / FREE &amp; Class Six – HSC)
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  প্রতিটি শ্রেণির স্কয়ার ফোল্ডারের জন্য কাস্টম লোগো আপলোড বা পরিবর্তন করুন।
+                  PAID COURSE, FREE COURSE এবং প্রতিটি শ্রেণির স্কয়ার ফোল্ডারের জন্য কাস্টম লোগো আপলোড বা পরিবর্তন করুন।
                 </p>
               </div>
               <button
@@ -8377,6 +8389,127 @@ function doPost(e) {
               >
                 <X size={18} />
               </button>
+            </div>
+
+            {/* Main Folders: PAID COURSE & FREE COURSE */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pb-2 border-b border-slate-100 dark:border-slate-800">
+              {/* PAID COURSE Logo */}
+              <div className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/80 space-y-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-14 h-14 rounded-2xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 flex items-center justify-center overflow-hidden shrink-0 p-1">
+                    {siteSettings.paidFolderLogoUrl ? (
+                      <img
+                        src={siteSettings.paidFolderLogoUrl}
+                        alt="PAID COURSE"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <FolderOpen className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                      PAID COURSE
+                    </p>
+                    <p className="text-xs font-bold text-indigo-600 dark:text-indigo-400 truncate">
+                      পেইড কোর্স ফোল্ডার লোগো
+                    </p>
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  placeholder="Logo URL (https://...)"
+                  className="w-full px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl font-medium text-xs outline-none text-slate-900 dark:text-white focus:border-indigo-600"
+                  value={siteSettings.paidFolderLogoUrl || ''}
+                  onChange={(e) => setSiteSettings({ ...siteSettings, paidFolderLogoUrl: e.target.value })}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1.5">
+                    <Upload size={13} /> Upload PAID Logo
+                    <input
+                      type="file"
+                      className="hidden"
+                      accept="image/*"
+                      onChange={(e) => void handleDirectImageUpload(e, 'PAID_FOLDER_LOGO')}
+                    />
+                  </label>
+                  {siteSettings.paidFolderLogoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextSettings = { ...siteSettings, paidFolderLogoUrl: '' };
+                        setSiteSettings(nextSettings);
+                        saveData('restored_settings', nextSettings);
+                        pushServerCatalog({ settings: nextSettings });
+                        window.dispatchEvent(new Event('uop-settings-updated'));
+                      }}
+                      className="px-3.5 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-bold hover:text-red-500"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* FREE COURSE Logo */}
+              <div className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/80 space-y-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-14 h-14 rounded-2xl bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-700 flex items-center justify-center overflow-hidden shrink-0 p-1">
+                    {siteSettings.freeFolderLogoUrl ? (
+                      <img
+                        src={siteSettings.freeFolderLogoUrl}
+                        alt="FREE COURSE"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <FolderOpen className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                      FREE COURSE
+                    </p>
+                    <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400 truncate">
+                      ফ্রি কোর্স ফোল্ডার লোগো
+                    </p>
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  placeholder="Logo URL (https://...)"
+                  className="w-full px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl font-medium text-xs outline-none text-slate-900 dark:text-white focus:border-emerald-600"
+                  value={siteSettings.freeFolderLogoUrl || ''}
+                  onChange={(e) => setSiteSettings({ ...siteSettings, freeFolderLogoUrl: e.target.value })}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1.5">
+                    <Upload size={13} /> Upload FREE Logo
+                    <input
+                      type="file"
+                      className="hidden"
+                      accept="image/*"
+                      onChange={(e) => void handleDirectImageUpload(e, 'FREE_FOLDER_LOGO')}
+                    />
+                  </label>
+                  {siteSettings.freeFolderLogoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextSettings = { ...siteSettings, freeFolderLogoUrl: '' };
+                        setSiteSettings(nextSettings);
+                        saveData('restored_settings', nextSettings);
+                        pushServerCatalog({ settings: nextSettings });
+                        window.dispatchEvent(new Event('uop-settings-updated'));
+                      }}
+                      className="px-3.5 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 rounded-xl text-xs font-bold hover:text-red-500"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

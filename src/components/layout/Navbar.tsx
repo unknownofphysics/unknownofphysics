@@ -69,6 +69,11 @@ export default function Navbar() {
 
   const resolvedLogoSrc = logoUrl && logoUrl !== '/logo.png' ? logoUrl : '';
 
+  const handleNavClick = () => {
+    setMobileOpen(false);
+    window.scrollTo({ top: 0, left: 0, behavior: 'smooth' });
+  };
+
   return (
     <>
       <header className="sticky top-0 z-50 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/90 transition-colors">
@@ -76,7 +81,7 @@ export default function Navbar() {
         {/* Zone 1: Brand Lockup */}
         <Link
           to="/"
-          onClick={() => setMobileOpen(false)}
+          onClick={handleNavClick}
           className="flex items-center gap-2.5 sm:gap-3 shrink-0 group"
         >
           <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-slate-900 dark:bg-slate-800 text-white flex items-center justify-center overflow-hidden border border-slate-800 dark:border-slate-700 shadow-sm shrink-0">
@@ -104,6 +109,7 @@ export default function Navbar() {
             <Link
               key={link.to}
               to={link.to}
+              onClick={handleNavClick}
               className={`px-3 py-2 text-sm font-semibold whitespace-nowrap shrink-0 transition-colors relative ${
                 isActive(link.to)
                   ? 'text-blue-600 dark:text-blue-400'
@@ -119,6 +125,7 @@ export default function Navbar() {
           {user && (
             <Link
               to="/dashboard/courses"
+              onClick={handleNavClick}
               className={`px-3 py-2 text-sm font-semibold whitespace-nowrap shrink-0 transition-colors relative ${
                 isActive('/dashboard/courses')
                   ? 'text-blue-600 dark:text-blue-400'
@@ -134,6 +141,7 @@ export default function Navbar() {
           {isAdmin && (
             <Link
               to="/admin"
+              onClick={handleNavClick}
               className={`px-3 py-2 text-sm font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors ${
                 isActive('/admin')
                   ? 'text-indigo-700 dark:text-indigo-300'
@@ -158,6 +166,7 @@ export default function Navbar() {
             <div className="hidden md:flex items-center gap-2">
               <Link
                 to="/profile"
+                onClick={handleNavClick}
                 className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 bg-slate-50/60 dark:bg-slate-900 hover:bg-slate-100/80 dark:hover:bg-slate-800 transition-colors"
               >
                 <img
@@ -228,7 +237,7 @@ export default function Navbar() {
               <Link
                 key={link.to}
                 to={link.to}
-                onClick={() => setMobileOpen(false)}
+                onClick={handleNavClick}
                 className={`px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
                   isActive(link.to)
                     ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
@@ -242,7 +251,7 @@ export default function Navbar() {
               <>
                 <Link
                   to="/dashboard/courses"
-                  onClick={() => setMobileOpen(false)}
+                  onClick={handleNavClick}
                   className="px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-900 flex items-center gap-2"
                 >
                   <BookOpen className="w-4 h-4 text-blue-600 dark:text-blue-400" />
@@ -250,7 +259,7 @@ export default function Navbar() {
                 </Link>
                 <Link
                   to="/profile"
-                  onClick={() => setMobileOpen(false)}
+                  onClick={handleNavClick}
                   className="px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-900 flex items-center gap-2"
                 >
                   <UserIcon className="w-4 h-4 text-slate-500 dark:text-slate-400" />
@@ -261,7 +270,7 @@ export default function Navbar() {
             {isAdmin && (
               <Link
                 to="/admin"
-                onClick={() => setMobileOpen(false)}
+                onClick={handleNavClick}
                 className="px-3 py-2.5 rounded-xl text-sm font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 flex items-center gap-2"
               >
                 <LayoutDashboard className="w-4 h-4" />

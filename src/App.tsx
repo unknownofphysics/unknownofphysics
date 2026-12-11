@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Home from './pages/Home';
 import AdminDashboard from './pages/AdminDashboard';
 import InstructorPage from './pages/InstructorPage';
@@ -16,8 +16,16 @@ import ShopPage from './pages/ShopPage';
 import { AuthProvider, useAuth } from './components/auth/AuthProvider';
 import { ThemeProvider } from './components/theme/ThemeProvider';
 import DailyIslamicMotivationModal from './components/common/DailyIslamicMotivationModal';
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Loader2 } from 'lucide-react';
+
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [pathname]);
+  return null;
+}
 
 function ProtectedRoute({ children, adminOnly = false }: { children: React.ReactNode, adminOnly?: boolean }) {
   const { user, isAdmin, loading } = useAuth();
@@ -40,6 +48,7 @@ export default function App() {
   return (
     <ThemeProvider>
       <Router>
+        <ScrollToTop />
         <AuthProvider>
           <DailyIslamicMotivationModal />
           <Routes>
