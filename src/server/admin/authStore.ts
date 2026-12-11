@@ -656,9 +656,9 @@ async function deliverAdminOtp(
   return dispatchOtpEmail({
     to: target,
     otpCode,
-    subject: 'Unknown Of Physics — Admin Login Verification Code',
-    portalLabel: 'Unknown Of Physics · Admin Entrance',
-    introText: `Use the 6-digit security code below to complete your administrator sign-in for ${username}:`,
+    subject: 'Unknown Of Physics: Admin sign-in verification code',
+    portalLabel: 'Unknown Of Physics · Admin Portal',
+    introText: `Use the 6-digit verification code below to complete your administrator sign-in for ${username}:`,
     throwOnProdSmtpFailure: true,
   });
 }

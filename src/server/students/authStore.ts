@@ -623,9 +623,9 @@ async function dispatchStudentOtp(
     return dispatchOtpEmail({
       to: identifier,
       otpCode,
-      subject: 'Unknown Of Physics — Student Verification OTP',
+      subject: 'Your Unknown Of Physics verification code',
       portalLabel: 'Unknown Of Physics · Student Portal',
-      introText: 'নিচের ৬-সংখ্যার OTP কোডটি ব্যবহার করে আপনার অ্যাকাউন্ট ভেরিফাই করুন:',
+      introText: 'নিচের ৬-সংখ্যার ভেরিফিকেশন কোডটি ব্যবহার করে আপনার অ্যাকাউন্ট নিশ্চিত করুন:',
     });
   }
 

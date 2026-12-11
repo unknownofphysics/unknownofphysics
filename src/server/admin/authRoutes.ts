@@ -873,9 +873,9 @@ export function createAdminAuthRouter() {
         const outcome = await dispatchOtpEmail({
           to: rawTarget.toLowerCase(),
           otpCode: testCode,
-          subject: 'Unknown Of Physics — Test OTP Verification',
-          portalLabel: 'Unknown Of Physics · OTP Diagnostics',
-          introText: 'আপনার Fixed Sender Email থেকে টেস্ট OTP পাঠানো হয়েছে:',
+          subject: 'Unknown Of Physics: Verification email delivery check',
+          portalLabel: 'Unknown Of Physics · Email Diagnostics',
+          introText: 'আপনার নির্ধারিত Sender Email থেকে ডেলিভারি নিশ্চিতকরণ কোড পাঠানো হয়েছে:',
           throwOnProdSmtpFailure: false,
         });
         return res.json({

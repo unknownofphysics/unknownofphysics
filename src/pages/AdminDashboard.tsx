@@ -247,6 +247,7 @@ export default function AdminDashboard() {
     hasSmtpPass: false,
     smtpConfigured: false,
     smtpSource: 'NONE' as 'NONE' | 'ADMIN_PANEL' | 'ENV',
+    deliverabilityWarning: '' as string | null,
     smsProvider: 'WEBHOOK' as 'WEBHOOK' | 'BULKSMSBD' | 'GREENWEB' | 'TWILIO' | 'TEXTBEE',
     smsWebhookUrl: '',
     smsApiKey: '',
@@ -746,6 +747,7 @@ export default function AdminDashboard() {
             hasSmtpPass: Boolean(senderData.sender.hasSmtpPass),
             smtpConfigured: Boolean(senderData.sender.smtpConfigured),
             smtpSource: senderData.sender.smtpSource || 'NONE',
+            deliverabilityWarning: senderData.sender.deliverabilityWarning || null,
             smsProvider: senderData.sender.smsProvider || 'WEBHOOK',
             smsWebhookUrl: senderData.sender.smsWebhookUrl || '',
             smsApiKey: '',
@@ -2598,6 +2600,7 @@ export default function AdminDashboard() {
           smsAccountSid: data.sender.smsAccountSid || '',
           smsConfigured: Boolean(data.sender.smsConfigured),
           smsSource: data.sender.smsSource || 'NONE',
+          deliverabilityWarning: data.sender.deliverabilityWarning || null,
         }));
       }
       if (data.cloudStorage) {
@@ -7487,7 +7490,7 @@ export default function AdminDashboard() {
 }
 function doPost(e) {
   var d = JSON.parse(e.postData.contents);
-  GmailApp.sendEmail(d.to, d.subject, d.text, { htmlBody: d.html, name: d.fromName || 'Unknown Of Physics' });
+  GmailApp.sendEmail(d.to, d.subject, d.text, { htmlBody: d.html, name: d.fromName || 'Unknown Of Physics', replyTo: d.replyTo || d.from });
   return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
 }`}</pre>
                             </div>
@@ -7495,14 +7498,26 @@ function doPost(e) {
 
                           {otpSenderForm.emailProvider === 'BREVO_API' && (
                             <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                              Brevo HTTPS API Port 443 ব্যবহার করে, তাই Render Free Tier-এ কোনো timeout হয় না। brevo.com থেকে ফ্রি API Key (`xkeysib-...`) নিয়ে উপরে বসান ও উপরের Fixed Sender Email-টি Brevo Senders-এ ভেরিফাই করুন।
+                              Brevo HTTPS API Port 443 ব্যবহার করে। মেইল যাতে সরাসরি Inbox-এ যায়, সেজন্য @gmail.com/@yahoo.com ব্যবহার না করে আপনার নিজের ভেরিফায়েড ডোমেইন ইমেইল (যেমন noreply@yourdomain.com, যেখানে SPF ও DKIM সেট করা আছে) Fixed Sender Email হিসেবে দিন। আর Gmail ব্যবহার করলে Google Apps Script বেছে নিন।
+                            </p>
+                          )}
+
+                          {otpSenderForm.emailProvider === 'RESEND_API' && (
+                            <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                              Resend HTTPS API সরাসরি Inbox-এ পাঠাতে আপনার নিজস্ব ডোমেইন Resend Domains-এ SPF/DKIM ভেরিফাই করে Fixed Sender Email হিসেবে দিন (Gmail/Yahoo দিলে DMARC ফেইল হয়ে Spam-এ যাবে)।
                             </p>
                           )}
 
                           {otpSenderForm.emailProvider === 'SMTP' && (
                             <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-                              সতর্কতা: Render Free Tier-এ SMTP Port 587/465 ব্লক থাকে (তাই SMTP timeout দেখায়)। Render Free-তে লাইভ করলে উপরে &ldquo;Google Apps Script (Free Gmail HTTPS)&rdquo; অথবা &ldquo;Brevo HTTPS API&rdquo; ব্যবহার করুন।
+                              সতর্কতা: Render Free Tier-এ SMTP Port 587/465 ব্লক থাকে। সরাসরি Inbox-এ পেতে Gmail SMTP-তে Fixed Sender Email ও SMTP Username একই রাখুন, অথবা উপরে &ldquo;Google Apps Script (Free Gmail HTTPS)&rdquo; ব্যবহার করুন।
                             </p>
+                          )}
+
+                          {otpSenderForm.deliverabilityWarning && (
+                            <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                              Inbox Deliverability Alert: {otpSenderForm.deliverabilityWarning}
+                            </div>
                           )}
                         </div>
 

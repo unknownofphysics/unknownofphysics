@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import nodemailer from 'nodemailer';
@@ -38,6 +39,7 @@ export interface PublicOtpSenderSummary {
   hasSmtpPass: boolean;
   smtpConfigured: boolean;
   smtpSource: 'ENV' | 'ADMIN_PANEL' | 'NONE';
+  deliverabilityWarning?: string | null;
   smsProvider: SmsProviderType;
   smsWebhookUrl: string;
   smsSenderId: string;
@@ -334,6 +336,55 @@ export function isEffectiveSmsConfigured(): boolean {
   return getEffectiveSmsCredentials().source !== 'NONE';
 }
 
+const FREE_WEBMAIL_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'yahoo.com',
+  'yahoo.co.uk',
+  'ymail.com',
+  'outlook.com',
+  'hotmail.com',
+  'live.com',
+  'msn.com',
+  'icloud.com',
+]);
+
+function extractEmailDomain(email: string): string {
+  const parts = String(email || '').trim().toLowerCase().split('@');
+  return parts.length === 2 ? parts[1] : '';
+}
+
+function computeEmailDeliverabilityWarning(effSmtp: {
+  provider: EmailProviderType;
+  fromEmail: string;
+  user: string;
+  host: string;
+  source: 'ENV' | 'ADMIN_PANEL' | 'NONE';
+}): string | null {
+  if (effSmtp.source === 'NONE') return null;
+  const fromDomain = extractEmailDomain(effSmtp.fromEmail);
+  const userDomain = extractEmailDomain(effSmtp.user);
+
+  if (
+    (effSmtp.provider === 'BREVO_API' || effSmtp.provider === 'RESEND_API') &&
+    fromDomain &&
+    FREE_WEBMAIL_DOMAINS.has(fromDomain)
+  ) {
+    return `${effSmtp.provider === 'BREVO_API' ? 'Brevo' : 'Resend'} API-তে "@${fromDomain}" ব্যবহার করলে Gmail/Yahoo-এর DMARC চেক ব্যর্থ হয়ে মেইল সরাসরি Spam-এ যায়। ইনবক্সে পেতে ভেরিফায়েড কাস্টম ডোমেইন (SPF+DKIM) ব্যবহার করুন অথবা "Google Apps Script (Free Gmail HTTPS)" বেছে নিন।`;
+  }
+
+  if (
+    effSmtp.provider === 'SMTP' &&
+    fromDomain &&
+    userDomain &&
+    fromDomain !== userDomain
+  ) {
+    return `SMTP Username (@${userDomain}) ও Fixed Sender Email (@${fromDomain}) আলাদা ডোমেইনের। Inbox ডেলিভারি নিশ্চিত করতে সার্ভার স্বয়ংক্রিয়ভাবে From: ${effSmtp.user} ও Reply-To: ${effSmtp.fromEmail} অ্যালাইন করবে।`;
+  }
+
+  return null;
+}
+
 export function getPublicOtpSenderSummary(): PublicOtpSenderSummary {
   const cfg = loadOtpSenderConfig();
   const effSmtp = getEffectiveSmtpCredentials();
@@ -356,6 +407,7 @@ export function getPublicOtpSenderSummary(): PublicOtpSenderSummary {
     ),
     smtpConfigured: effSmtp.source !== 'NONE',
     smtpSource: effSmtp.source,
+    deliverabilityWarning: computeEmailDeliverabilityWarning(effSmtp),
     smsProvider: cfg.smsProvider,
     smsWebhookUrl: cfg.smsWebhookUrl || process.env.SMS_WEBHOOK_URL?.trim() || '',
     smsSenderId: cfg.smsSenderId || process.env.SMS_SENDER_ID?.trim() || cfg.senderPhone,
@@ -459,6 +511,61 @@ function getMailer(): ReturnType<typeof nodemailer.createTransport> | null {
   return cachedMailer;
 }
 
+function escapeEmailHtml(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeDisplayName(raw: string): string {
+  return String(raw || 'Unknown Of Physics')
+    .replace(/[\r\n"<>]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim() || 'Unknown Of Physics';
+}
+
+function resolveAlignedSmtpAddresses(smtp: {
+  fromEmail: string;
+  fromName: string;
+  user: string;
+  host: string;
+}): { headerFromEmail: string; replyToEmail: string; envelopeFrom: string } {
+  const cleanFrom = String(smtp.fromEmail || '').trim().toLowerCase();
+  const cleanUser = String(smtp.user || '').trim().toLowerCase();
+  const userLooksLikeEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanUser);
+  const fromDomain = extractEmailDomain(cleanFrom);
+  const userDomain = extractEmailDomain(cleanUser);
+  const hostLower = String(smtp.host || '').toLowerCase();
+
+  // If authenticated via a webmail SMTP (e.g., smtp.gmail.com) or mismatched domain,
+  // align From & Envelope with smtp.user so SPF/DKIM/DMARC pass and keep Reply-To as cleanFrom.
+  const mustAlignWithSmtpUser =
+    userLooksLikeEmail &&
+    (!cleanFrom ||
+      hostLower.includes('gmail.com') ||
+      hostLower.includes('outlook.') ||
+      hostLower.includes('office365.') ||
+      hostLower.includes('yahoo.') ||
+      (fromDomain && userDomain && fromDomain !== userDomain && FREE_WEBMAIL_DOMAINS.has(userDomain)));
+
+  if (mustAlignWithSmtpUser) {
+    return {
+      headerFromEmail: cleanUser,
+      replyToEmail: cleanFrom || cleanUser,
+      envelopeFrom: cleanUser,
+    };
+  }
+
+  return {
+    headerFromEmail: cleanFrom || cleanUser,
+    replyToEmail: cleanFrom || cleanUser,
+    envelopeFrom: cleanFrom || cleanUser,
+  };
+}
+
 export async function dispatchOtpEmail(params: {
   to: string;
   otpCode: string;
@@ -473,20 +580,69 @@ export async function dispatchOtpEmail(params: {
   errorDetail?: string;
 }> {
   const smtp = getEffectiveSmtpCredentials();
-  const fromTarget = smtp.fromEmail;
-  const fromHeader = process.env.SMTP_FROM?.trim() || `"${smtp.fromName}" <${smtp.fromEmail}>`;
-  const plainText = `${params.introText}\n\nYour 6-digit OTP code is: ${params.otpCode}\n\nValid for 5 minutes.`;
-  const htmlBody = `
-    <div style="font-family: 'Plus Jakarta Sans', Arial, sans-serif; background:#090d16; color:#f8fafc; padding:28px; border-radius:16px; max-width:500px; margin:0 auto;">
-      <p style="font-size:11px; letter-spacing:0.15em; text-transform:uppercase; color:#60a5fa; margin:0 0 8px;">${params.portalLabel}</p>
-      <h2 style="margin:0 0 12px; font-size:20px; color:#ffffff;">OTP Verification Code</h2>
-      <p style="color:#94a3b8; font-size:13px; line-height:1.5;">${params.introText}</p>
-      <div style="margin:20px 0; padding:16px 20px; background:#0f172a; border:1px solid rgba(255,255,255,0.12); border-radius:12px; text-align:center; font-family:monospace; font-size:30px; font-weight:700; letter-spacing:8px; color:#ffffff;">
-        ${params.otpCode}
-      </div>
-      <p style="color:#64748b; font-size:12px;">এই কোডের মেয়াদ ৫ মিনিট। অনুগ্রহ করে কোডটি কারো সাথে শেয়ার করবেন না।</p>
-    </div>
-  `;
+  const safeSenderName = sanitizeDisplayName(smtp.fromName);
+  const aligned = resolveAlignedSmtpAddresses(smtp);
+  const fromTarget = aligned.headerFromEmail;
+  const fromHeader = process.env.SMTP_FROM?.trim() || `"${safeSenderName}" <${aligned.headerFromEmail}>`;
+  const entityRefId = crypto.randomUUID();
+  const messageDomain = extractEmailDomain(aligned.headerFromEmail) || 'unknownofphysics.com';
+  const cleanRecipient = String(params.to || '').trim().toLowerCase();
+
+  const plainText = [
+    `${safeSenderName} — ${params.portalLabel}`,
+    '',
+    params.introText,
+    '',
+    `Verification Code: ${params.otpCode}`,
+    '',
+    'This verification code expires in 5 minutes. Never share this code with anyone.',
+    `এই কোডের মেয়াদ ৫ মিনিট। নিরাপত্তা নিশ্চিত করতে কোডটি কারো সাথে শেয়ার করবেন না।`,
+    '',
+    `Requested for: ${cleanRecipient}`,
+    `If you did not request this verification code, you can safely ignore this email.`,
+  ].join('\n');
+
+  const htmlBody = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeEmailHtml(params.subject)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f8fafc;padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:520px;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:12px;">
+          <tr>
+            <td style="padding:28px 28px 20px;border-bottom:1px solid #f1f5f9;">
+              <p style="margin:0 0 6px;font-size:12px;font-weight:700;color:#2563eb;">${escapeEmailHtml(params.portalLabel)}</p>
+              <h1 style="margin:0;font-size:20px;line-height:1.3;font-weight:700;color:#0f172a;">Verification Code</h1>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:24px 28px;">
+              <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#334155;">${escapeEmailHtml(params.introText)}</p>
+              <div style="margin:0 0 20px;padding:16px 20px;background-color:#f1f5f9;border:1px solid #cbd5e1;border-radius:10px;text-align:center;">
+                <span style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:28px;font-weight:700;letter-spacing:4px;color:#0f172a;">${escapeEmailHtml(params.otpCode)}</span>
+              </div>
+              <p style="margin:0 0 8px;font-size:13px;line-height:1.6;color:#475569;">This verification code expires in 5 minutes. Never share this code with anyone.</p>
+              <p style="margin:0;font-size:13px;line-height:1.6;color:#475569;">এই কোডের মেয়াদ ৫ মিনিট। নিরাপত্তা নিশ্চিত করতে কোডটি কারো সাথে শেয়ার করবেন না।</p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:16px 28px 24px;background-color:#f8fafc;border-top:1px solid #f1f5f9;border-radius:0 0 12px 12px;">
+              <p style="margin:0 0 4px;font-size:12px;line-height:1.5;color:#64748b;">Requested for: ${escapeEmailHtml(cleanRecipient)}</p>
+              <p style="margin:0;font-size:12px;line-height:1.5;color:#64748b;">If you did not request this verification code, you can safely ignore this message. &mdash; ${escapeEmailHtml(safeSenderName)}</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
   let errorDetail: string | undefined;
 
   if (smtp.source === 'NONE') {
@@ -504,9 +660,9 @@ export async function dispatchOtpEmail(params: {
         redirect: 'follow',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          to: params.to,
-          from: fromTarget,
-          fromName: smtp.fromName,
+          to: cleanRecipient,
+          replyTo: aligned.replyToEmail,
+          fromName: safeSenderName,
           subject: params.subject,
           otp: params.otpCode,
           text: plainText,
@@ -548,11 +704,16 @@ export async function dispatchOtpEmail(params: {
           'api-key': smtp.pass,
         },
         body: JSON.stringify({
-          sender: { name: smtp.fromName, email: fromTarget },
-          to: [{ email: params.to }],
+          sender: { name: safeSenderName, email: fromTarget },
+          replyTo: { name: safeSenderName, email: aligned.replyToEmail },
+          to: [{ email: cleanRecipient }],
           subject: params.subject,
           textContent: plainText,
           htmlContent: htmlBody,
+          headers: {
+            'X-Entity-Ref-ID': entityRefId,
+          },
+          tags: ['transactional-otp'],
         }),
         signal: controller.signal,
       });
@@ -580,11 +741,15 @@ export async function dispatchOtpEmail(params: {
           Authorization: `Bearer ${smtp.pass}`,
         },
         body: JSON.stringify({
-          from: `${smtp.fromName} <${fromTarget}>`,
-          to: [params.to],
+          from: `${safeSenderName} <${fromTarget}>`,
+          reply_to: aligned.replyToEmail,
+          to: [cleanRecipient],
           subject: params.subject,
           text: plainText,
           html: htmlBody,
+          headers: {
+            'X-Entity-Ref-ID': entityRefId,
+          },
         }),
         signal: controller.signal,
       });
@@ -610,11 +775,19 @@ export async function dispatchOtpEmail(params: {
         await Promise.race([
           transporter.sendMail({
             from: fromHeader,
-            replyTo: smtp.fromEmail,
-            to: params.to,
+            replyTo: aligned.replyToEmail,
+            to: cleanRecipient,
+            envelope: aligned.envelopeFrom
+              ? { from: aligned.envelopeFrom, to: cleanRecipient }
+              : undefined,
             subject: params.subject,
             text: plainText,
             html: htmlBody,
+            messageId: `<otp-${entityRefId}@${messageDomain}>`,
+            headers: {
+              'X-Entity-Ref-ID': entityRefId,
+              'X-Auto-Response-Suppress': 'OOF, AutoReply',
+            },
           }),
           new Promise((_, reject) => setTimeout(() => reject(new Error('SMTP timeout')), 7000)),
         ]);
