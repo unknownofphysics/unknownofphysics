@@ -1107,6 +1107,8 @@ export async function hydrateAllFromCloud(force = false): Promise<void> {
                     ...existing,
                     ...remoteSt,
                     passwordHash: remoteSt.passwordHash || existing.passwordHash || null,
+                    activeSessionJti: existing.activeSessionJti ?? remoteSt.activeSessionJti ?? null,
+                    adminCreated: Boolean(existing.adminCreated || remoteSt.adminCreated),
                   });
                   changedLocal = true;
                 }

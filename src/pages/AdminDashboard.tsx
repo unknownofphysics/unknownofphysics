@@ -9,7 +9,7 @@ import {
   CalendarDays, Eye, Upload, Building2, Briefcase, FolderOpen, ArrowUp, ArrowDown, FileSpreadsheet,
   QrCode, MapPin, FileCheck2, Send, Database, ShoppingBag, Clock, RefreshCw
 } from 'lucide-react';
-import { useAuth, AdminRole } from '../components/auth/AuthProvider';
+import { useAuth, AdminRole, getLocalMaxStudentRoll } from '../components/auth/AuthProvider';
 import { useNavigate } from 'react-router-dom';
 import { MOCK_LESSONS } from '../data/mockData';
 import { InvoiceTemplate, StudentCardTemplate } from '../components/profile/DocumentTemplates';
@@ -343,6 +343,27 @@ export default function AdminDashboard() {
     email: '',
   });
   const [downloadingStudentQrUrl, setDownloadingStudentQrUrl] = useState<string>('');
+  const [studentSearchQuery, setStudentSearchQuery] = useState('');
+  const [showCreateStudentForm, setShowCreateStudentForm] = useState(false);
+  const [creatingStudent, setCreatingStudent] = useState(false);
+  const [createStudentForm, setCreateStudentForm] = useState({
+    fullName: '',
+    phone: '',
+    studentClass: '',
+    institute: '',
+    fatherName: '',
+    motherName: '',
+    parentPhone: '',
+    email: '',
+    address: '',
+  });
+  const [manualEnrollCourseId, setManualEnrollCourseId] = useState('');
+  const [manualEnrollPaidAmount, setManualEnrollPaidAmount] = useState('');
+  const [manualEnrollReceipt, setManualEnrollReceipt] = useState('');
+  const [manualEnrollingUserId, setManualEnrollingUserId] = useState<string | null>(null);
+  const [adminNewPassword, setAdminNewPassword] = useState('');
+  const [adminConfirmPassword, setAdminConfirmPassword] = useState('');
+  const [settingAdminStudentPassId, setSettingAdminStudentPassId] = useState<string | null>(null);
   const [curriculumCourse, setCurriculumCourse] = useState<Course | null>(null);
   const [examCourse, setExamCourse] = useState<Course | null>(null);
   const [lessonCounts, setLessonCounts] = useState<Record<string, number>>({});
@@ -542,6 +563,52 @@ export default function AdminDashboard() {
     } catch {
       // ignore
     }
+  }, [getAdminHeaders]);
+
+  const refreshServerEnrollments = useCallback(async () => {
+    const localGlobal = safeJsonParse<any[]>(localStorage.getItem('global_enrollments'), []);
+    try {
+      const res = await fetch('/api/payments/admin/enrollments', {
+        headers: getAdminHeaders(false),
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const serverList = Array.isArray(data.enrollments) ? data.enrollments : [];
+        const mappedServer = serverList.map((e: any) => ({
+          id: e.id,
+          enrollment_id: e.id,
+          user_id: e.userId,
+          course_id: e.courseId,
+          course_title: e.courseTitle || 'Course',
+          course_name: e.courseTitle || 'Course',
+          price: e.amountPaidBdt ?? 0,
+          gateway: e.gateway || 'AUTO',
+          transaction_id: e.transactionId || e.orderId || e.id,
+          enrolled_at: e.enrolledAt,
+          groupJoinCode: e.groupJoinCode || '',
+          groupVerificationStatus: e.groupVerificationStatus || 'PENDING',
+          fbGroupUrl: e.fbGroupUrl || '',
+          telegramGroupUrl: e.telegramGroupUrl || '',
+        }));
+        const seenKeys = new Set(
+          mappedServer.map((item: any) => `${item.user_id}::${item.course_id}`)
+        );
+        const merged = [
+          ...mappedServer,
+          ...(Array.isArray(localGlobal)
+            ? localGlobal.filter((l: any) => !seenKeys.has(`${l?.user_id}::${l?.course_id}`))
+            : []),
+        ];
+        setGlobalEnrollments(merged);
+        saveData('global_enrollments', merged);
+        return;
+      }
+    } catch {
+      // fallback to localGlobal
+    }
+    setGlobalEnrollments(Array.isArray(localGlobal) ? localGlobal : []);
   }, [getAdminHeaders]);
 
   const refreshMentorApplications = useCallback(async () => {
@@ -817,6 +884,7 @@ export default function AdminDashboard() {
       refreshServerStudents();
       refreshLessonCounts();
       refreshServerOrders();
+      refreshServerEnrollments();
       refreshGatewayConfig();
       refreshGroupVerifications();
       refreshMentorApplications();
@@ -839,6 +907,7 @@ export default function AdminDashboard() {
     refreshServerStudents,
     refreshLessonCounts,
     refreshServerOrders,
+    refreshServerEnrollments,
     refreshGatewayConfig,
     refreshGroupVerifications,
     refreshMentorApplications,
@@ -1405,6 +1474,152 @@ export default function AdminDashboard() {
       showToast('নেটওয়ার্ক ত্রুটির কারণে তথ্য সংরক্ষণ করা যায়নি।');
     } finally {
       setSavingStudentEdit(false);
+    }
+  };
+
+  const handleAdminCreateStudent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!createStudentForm.fullName.trim() || !createStudentForm.phone.trim()) {
+      showToast('শিক্ষার্থীর পূর্ণ নাম এবং মোবাইল নম্বর লিখুন।');
+      return;
+    }
+    setCreatingStudent(true);
+    try {
+      const res = await fetch('/api/student/auth/admin/create-student', {
+        method: 'POST',
+        headers: getAdminHeaders(true),
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          ...createStudentForm,
+          clientMaxRoll: getLocalMaxStudentRoll(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.user) {
+        showToast(data.error || 'স্টুডেন্ট আইডি তৈরি করা যায়নি।');
+        return;
+      }
+
+      const nextStudents = [data.user, ...students.filter((s) => s.id !== data.user.id)];
+      setStudents(nextStudents);
+      saveData('restored_users', nextStudents);
+      setExpandedStudentId(data.user.id);
+      setCreateStudentForm({
+        fullName: '',
+        phone: '',
+        studentClass: '',
+        institute: '',
+        fatherName: '',
+        motherName: '',
+        parentPhone: '',
+        email: '',
+        address: '',
+      });
+      setShowCreateStudentForm(false);
+      showToast(
+        `স্টুডেন্ট আইডি (${data.user.user_metadata?.studentId || 'NEW'}) তৈরি হয়েছে! শিক্ষার্থী নাম ও নম্বর দিয়ে পাসওয়ার্ড সেট করতে পারবেন।`
+      );
+    } catch {
+      showToast('নেটওয়ার্ক সমস্যার কারণে আইডি তৈরি করা যায়নি।');
+    } finally {
+      setCreatingStudent(false);
+    }
+  };
+
+  const handleAdminManualEnroll = async (e: React.FormEvent, std: any) => {
+    e.preventDefault();
+    if (!manualEnrollCourseId) {
+      showToast('অফলাইন এনরোলের জন্য একটি কোর্স নির্বাচন করুন।');
+      return;
+    }
+    const chosenCourse = courses.find((c) => c.id === manualEnrollCourseId);
+    if (!chosenCourse) {
+      showToast('নির্বাচিত কোর্সটি পাওয়া যায়নি।');
+      return;
+    }
+
+    setManualEnrollingUserId(std.id);
+    try {
+      const numericFee =
+        manualEnrollPaidAmount.trim() !== ''
+          ? Math.max(0, Math.round(Number(manualEnrollPaidAmount) || 0))
+          : parseCoursePriceValue(chosenCourse.price);
+
+      const res = await fetch('/api/payments/admin/manual-enroll', {
+        method: 'POST',
+        headers: getAdminHeaders(true),
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          userId: std.id,
+          courseId: chosenCourse.id,
+          courseTitle: chosenCourse.title,
+          paidAmountBdt: numericFee,
+          offlineReceiptNo: manualEnrollReceipt.trim() || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.enrolled) {
+        showToast(data.error || 'অফলাইন কোর্স এনরোল করা যায়নি।');
+        return;
+      }
+
+      setManualEnrollCourseId('');
+      setManualEnrollPaidAmount('');
+      setManualEnrollReceipt('');
+      await Promise.all([
+        refreshServerEnrollments(),
+        refreshGroupVerifications(),
+        refreshServerOrders(),
+      ]);
+      showToast(
+        `${std.user_metadata?.full_name || 'Student'}-কে "${chosenCourse.title}" কোর্সে এনরোল করা হয়েছে ও অটোমেটিক ইনভয়েস তৈরি হয়েছে!`
+      );
+    } catch {
+      showToast('অফলাইন এনরোল করতে নেটওয়ার্ক সমস্যা হয়েছে।');
+    } finally {
+      setManualEnrollingUserId(null);
+    }
+  };
+
+  const handleAdminSetStudentPassword = async (e: React.FormEvent, userId: string) => {
+    e.preventDefault();
+    if (adminNewPassword.length < 6) {
+      showToast('নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।');
+      return;
+    }
+    if (adminNewPassword !== adminConfirmPassword) {
+      showToast('পাসওয়ার্ড দুটি মিলছে না।');
+      return;
+    }
+
+    setSettingAdminStudentPassId(userId);
+    try {
+      const res = await fetch(
+        `/api/student/auth/admin/students/${encodeURIComponent(userId)}/set-password`,
+        {
+          method: 'POST',
+          headers: getAdminHeaders(true),
+          credentials: 'same-origin',
+          body: JSON.stringify({ newPassword: adminNewPassword }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.updated) {
+        showToast(data.error || 'পাসওয়ার্ড পরিবর্তন করা যায়নি।');
+        return;
+      }
+      if (data.user) {
+        const nextStudents = students.map((s) => (s.id === userId ? data.user : s));
+        setStudents(nextStudents);
+        saveData('restored_users', nextStudents);
+      }
+      setAdminNewPassword('');
+      setAdminConfirmPassword('');
+      showToast('OTP ছাড়াই শিক্ষার্থীর পাসওয়ার্ড সফলভাবে আপডেট হয়েছে!');
+    } catch {
+      showToast('পাসওয়ার্ড আপডেট করতে নেটওয়ার্ক সমস্যা হয়েছে।');
+    } finally {
+      setSettingAdminStudentPassId(null);
     }
   };
 
@@ -3681,48 +3896,206 @@ export default function AdminDashboard() {
               </div>
             )}
 
-            {activeTab === 'students' && (
-              <div className="p-8">
-                 <div className="flex flex-wrap justify-between items-center gap-4 mb-8">
+            {activeTab === 'students' && (() => {
+              const cleanSearch = studentSearchQuery.trim().toLowerCase();
+              const filteredStudents = cleanSearch
+                ? students.filter((std) => {
+                    const meta = std.user_metadata || {};
+                    return (
+                      String(meta.full_name || '').toLowerCase().includes(cleanSearch) ||
+                      String(meta.studentId || '').toLowerCase().includes(cleanSearch) ||
+                      String(meta.mobile || '').toLowerCase().includes(cleanSearch) ||
+                      String(meta.userId || '').toLowerCase().includes(cleanSearch) ||
+                      String(std.email || '').toLowerCase().includes(cleanSearch)
+                    );
+                  })
+                : students;
+
+              return (
+              <div className="p-8 space-y-6">
+                 <div className="flex flex-wrap justify-between items-center gap-4">
                     <div>
                        <h3 className="text-xl font-black text-slate-900 dark:text-white uppercase italic tracking-tighter">Student Management</h3>
-                       <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">Manage all registered learners</p>
+                       <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">Manage all registered &amp; offline learners</p>
                     </div>
-                    {confirmWipeStudents ? (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={wipingStudents}
-                          onClick={handleWipeAllStudents}
-                          className="px-5 py-3 bg-red-600 text-white rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-red-700 transition-all"
-                        >
-                          {wipingStudents ? 'Wiping...' : 'Confirm Wipe All'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmWipeStudents(false)}
-                          className="px-4 py-3 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl font-black text-[10px] uppercase tracking-widest"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <button 
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
                         type="button"
-                        onClick={() => setConfirmWipeStudents(true)}
-                        className="px-6 py-3 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 rounded-xl font-black text-[10px] uppercase tracking-widest border border-red-100 dark:border-red-900 hover:bg-red-600 hover:text-white transition-all flex items-center gap-2"
+                        onClick={() => setShowCreateStudentForm((v) => !v)}
+                        className="px-5 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-black text-[10px] uppercase tracking-widest transition-all flex items-center gap-2 shadow-sm"
                       >
-                        <Trash2 size={14} /> Wipe All Data
+                        <Plus size={14} /> {showCreateStudentForm ? 'Close Form' : 'Create Student ID'}
                       </button>
-                    )}
+
+                      {confirmWipeStudents ? (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={wipingStudents}
+                            onClick={handleWipeAllStudents}
+                            className="px-5 py-3 bg-red-600 text-white rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-red-700 transition-all"
+                          >
+                            {wipingStudents ? 'Wiping...' : 'Confirm Wipe All'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmWipeStudents(false)}
+                            className="px-4 py-3 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl font-black text-[10px] uppercase tracking-widest"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button 
+                          type="button"
+                          onClick={() => setConfirmWipeStudents(true)}
+                          className="px-6 py-3 bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 rounded-xl font-black text-[10px] uppercase tracking-widest border border-red-100 dark:border-red-900 hover:bg-red-600 hover:text-white transition-all flex items-center gap-2"
+                        >
+                          <Trash2 size={14} /> Wipe All Data
+                        </button>
+                      )}
+                    </div>
                  </div>
-                 {students.length === 0 ? (
+
+                 {/* Search Bar */}
+                 <div className="relative">
+                   <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+                   <input
+                     type="text"
+                     value={studentSearchQuery}
+                     onChange={(e) => setStudentSearchQuery(e.target.value)}
+                     placeholder="নাম, রোল (UOP-...), মোবাইল নম্বর অথবা ইউজার আইডি দিয়ে খুঁজুন..."
+                     className="w-full pl-11 pr-4 py-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-blue-600"
+                   />
+                 </div>
+
+                 {/* Admin Create Student ID (No Email / OTP Needed) */}
+                 {showCreateStudentForm && (
+                   <form
+                     onSubmit={handleAdminCreateStudent}
+                     className="p-6 rounded-3xl bg-blue-50/70 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-800 space-y-4"
+                   >
+                     <div className="flex flex-wrap items-center justify-between gap-2">
+                       <div>
+                         <h4 className="text-sm font-black uppercase text-slate-900 dark:text-white">
+                           Create New Student ID (Name &amp; Mobile Number Only)
+                         </h4>
+                         <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 mt-0.5">
+                           ইমেইল বা OTP ছাড়াই স্টুডেন্ট আইডি তৈরি হবে। শিক্ষার্থী প্রথমবার লগইন পেজে নাম ও নম্বর দিলেই নিজেই পাসওয়ার্ড সেট করতে পারবেন।
+                         </p>
+                       </div>
+                       <button
+                         type="button"
+                         onClick={() => setShowCreateStudentForm(false)}
+                         className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300"
+                       >
+                         Close
+                       </button>
+                     </div>
+
+                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                       <div className="space-y-1">
+                         <label className="text-[10px] font-black uppercase text-slate-500">Student Full Name *</label>
+                         <input
+                           type="text"
+                           required
+                           value={createStudentForm.fullName}
+                           onChange={(e) => setCreateStudentForm((p) => ({ ...p, fullName: e.target.value }))}
+                           placeholder="e.g. Arifur Rahman"
+                           className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
+                         />
+                       </div>
+                       <div className="space-y-1">
+                         <label className="text-[10px] font-black uppercase text-slate-500">Mobile Number *</label>
+                         <input
+                           type="tel"
+                           required
+                           value={createStudentForm.phone}
+                           onChange={(e) => setCreateStudentForm((p) => ({ ...p, phone: e.target.value }))}
+                           placeholder="017XXXXXXXX"
+                           className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white tabular-nums"
+                         />
+                       </div>
+                       <div className="space-y-1">
+                         <label className="text-[10px] font-black uppercase text-slate-500">Class / Batch (Optional)</label>
+                         <input
+                           type="text"
+                           value={createStudentForm.studentClass}
+                           onChange={(e) => setCreateStudentForm((p) => ({ ...p, studentClass: e.target.value }))}
+                           placeholder="HSC 26 / SSC / Admission"
+                           className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
+                         />
+                       </div>
+                       <div className="space-y-1">
+                         <label className="text-[10px] font-black uppercase text-slate-500">School / College (Optional)</label>
+                         <input
+                           type="text"
+                           value={createStudentForm.institute}
+                           onChange={(e) => setCreateStudentForm((p) => ({ ...p, institute: e.target.value }))}
+                           placeholder="College / School Name"
+                           className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
+                         />
+                       </div>
+                       <div className="space-y-1">
+                         <label className="text-[10px] font-black uppercase text-slate-500">Father&apos;s Name (Optional)</label>
+                         <input
+                           type="text"
+                           value={createStudentForm.fatherName}
+                           onChange={(e) => setCreateStudentForm((p) => ({ ...p, fatherName: e.target.value }))}
+                           className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
+                         />
+                       </div>
+                       <div className="space-y-1">
+                         <label className="text-[10px] font-black uppercase text-slate-500">Parent Phone (Optional)</label>
+                         <input
+                           type="tel"
+                           value={createStudentForm.parentPhone}
+                           onChange={(e) => setCreateStudentForm((p) => ({ ...p, parentPhone: e.target.value }))}
+                           className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white tabular-nums"
+                         />
+                       </div>
+                       <div className="space-y-1">
+                         <label className="text-[10px] font-black uppercase text-slate-500">Email (Optional)</label>
+                         <input
+                           type="email"
+                           value={createStudentForm.email}
+                           onChange={(e) => setCreateStudentForm((p) => ({ ...p, email: e.target.value }))}
+                           placeholder="ঐচ্ছিক"
+                           className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
+                         />
+                       </div>
+                       <div className="space-y-1 sm:col-span-2">
+                         <label className="text-[10px] font-black uppercase text-slate-500">Address (Optional)</label>
+                         <input
+                           type="text"
+                           value={createStudentForm.address}
+                           onChange={(e) => setCreateStudentForm((p) => ({ ...p, address: e.target.value }))}
+                           placeholder="বর্তমান ঠিকানা"
+                           className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
+                         />
+                       </div>
+                     </div>
+
+                     <div className="flex justify-end">
+                       <button
+                         type="submit"
+                         disabled={creatingStudent}
+                         className="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-black uppercase tracking-wider flex items-center gap-2 disabled:opacity-50"
+                       >
+                         {creatingStudent ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
+                         Create Student ID
+                       </button>
+                     </div>
+                   </form>
+                 )}
+
+                 {filteredStudents.length === 0 ? (
                    <div className="text-center py-14 bg-slate-50 dark:bg-slate-950/40 rounded-3xl border border-dashed border-slate-200 dark:border-slate-800 text-sm font-bold text-slate-400">
-                     No registered students found.
+                     No matching students found.
                    </div>
                  ) : (
                  <div className="grid grid-cols-1 gap-6">
-                    {students.map(std => {
+                    {filteredStudents.map(std => {
                       const studentEnrollments = globalEnrollments.filter(e => e.user_id === std.id);
                       const isExpanded = expandedStudentId === std.id;
 
@@ -3732,6 +4105,11 @@ export default function AdminDashboard() {
                              onClick={() => {
                                const nextId = isExpanded ? null : std.id;
                                setExpandedStudentId(nextId);
+                               setAdminNewPassword('');
+                               setAdminConfirmPassword('');
+                               setManualEnrollCourseId('');
+                               setManualEnrollPaidAmount('');
+                               setManualEnrollReceipt('');
                                if (nextId) {
                                  void loadStudentExamResults(nextId);
                                } else {
@@ -4130,6 +4508,126 @@ export default function AdminDashboard() {
                               )}
                             </div>
 
+                            {/* Admin Controls: Offline Course Enrollment (Auto Invoice) & Password Change (No OTP) */}
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                              {/* Offline Manual Enrollment */}
+                              <form
+                                onSubmit={(e) => void handleAdminManualEnroll(e, std)}
+                                className="p-5 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/70 space-y-3"
+                              >
+                                <div>
+                                  <h5 className="text-xs font-black uppercase tracking-wider text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+                                    <BookOpen size={14} /> Offline Course Enrollment (Auto Invoice)
+                                  </h5>
+                                  <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 mt-0.5">
+                                    অফলাইন ভর্তির ক্ষেত্রে কোর্স অ্যাড করলে শিক্ষার্থীর আইডিতে স্বয়ংক্রিয়ভাবে অ্যাক্সেস ও ইনভয়েস তৈরি হবে।
+                                  </p>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                  <select
+                                    required
+                                    value={manualEnrollCourseId}
+                                    onChange={(e) => {
+                                      const cid = e.target.value;
+                                      setManualEnrollCourseId(cid);
+                                      const found = courses.find((c) => c.id === cid);
+                                      if (found) {
+                                        setManualEnrollPaidAmount(String(parseCoursePriceValue(found.price)));
+                                      }
+                                    }}
+                                    className="sm:col-span-2 w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
+                                  >
+                                    <option value="">-- কোর্স নির্বাচন করুন --</option>
+                                    {courses.map((c) => (
+                                      <option key={c.id} value={c.id}>
+                                        {c.title} ({c.price})
+                                      </option>
+                                    ))}
+                                  </select>
+
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    value={manualEnrollPaidAmount}
+                                    onChange={(e) => setManualEnrollPaidAmount(e.target.value)}
+                                    placeholder="Paid Fee (৳ BDT)"
+                                    className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white tabular-nums"
+                                  />
+
+                                  <input
+                                    type="text"
+                                    value={manualEnrollReceipt}
+                                    onChange={(e) => setManualEnrollReceipt(e.target.value)}
+                                    placeholder="Receipt / Memo (Optional)"
+                                    className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
+                                  />
+                                </div>
+
+                                <button
+                                  type="submit"
+                                  disabled={manualEnrollingUserId === std.id}
+                                  className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 disabled:opacity-50"
+                                >
+                                  {manualEnrollingUserId === std.id ? (
+                                    <Loader2 size={14} className="animate-spin" />
+                                  ) : (
+                                    <Plus size={14} />
+                                  )}
+                                  Enroll Course &amp; Generate Invoice
+                                </button>
+                              </form>
+
+                              {/* Admin Password Change without OTP */}
+                              <form
+                                onSubmit={(e) => void handleAdminSetStudentPassword(e, std.id)}
+                                className="p-5 rounded-2xl bg-indigo-50/60 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-800/70 space-y-3"
+                              >
+                                <div>
+                                  <h5 className="text-xs font-black uppercase tracking-wider text-indigo-800 dark:text-indigo-300 flex items-center gap-1.5">
+                                    <KeyRound size={14} /> Admin Set / Reset Password (No OTP)
+                                  </h5>
+                                  <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 mt-0.5">
+                                    শিক্ষার্থী পাসওয়ার্ড ভুলে গেলে বা ইমেইল না থাকলে অ্যাডমিন কোনো OTP ছাড়াই নতুন পাসওয়ার্ড সেট করতে পারবেন।
+                                  </p>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                  <input
+                                    type="password"
+                                    required
+                                    minLength={6}
+                                    value={adminNewPassword}
+                                    onChange={(e) => setAdminNewPassword(e.target.value)}
+                                    placeholder="New Password (min 6)"
+                                    className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
+                                  />
+                                  <input
+                                    type="password"
+                                    required
+                                    minLength={6}
+                                    value={adminConfirmPassword}
+                                    onChange={(e) => setAdminConfirmPassword(e.target.value)}
+                                    placeholder="Confirm Password"
+                                    className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-white"
+                                  />
+                                </div>
+
+                                <button
+                                  type="submit"
+                                  disabled={settingAdminStudentPassId === std.id}
+                                  className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 disabled:opacity-50"
+                                >
+                                  {settingAdminStudentPassId === std.id ? (
+                                    <Loader2 size={14} className="animate-spin" />
+                                  ) : (
+                                    <KeyRound size={14} />
+                                  )}
+                                  Update Password Without OTP
+                                </button>
+                              </form>
+                            </div>
+
                             <div className="flex items-center justify-between">
                                <h5 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Enrolled Courses ({studentEnrollments.length})</h5>
                                <div className="h-px flex-1 mx-6 bg-slate-50 dark:bg-slate-800"></div>
@@ -4147,7 +4645,10 @@ export default function AdminDashboard() {
                                         </div>
                                         <div>
                                            <p className="font-black text-slate-900 dark:text-white uppercase italic text-sm truncate max-w-[150px]">{en.course_title || en.course_name || 'Course'}</p>
-                                           <p className="text-[9px] font-bold text-slate-400 uppercase">{en.enrolled_at ? String(en.enrolled_at).split('T')[0] : 'N/A'}</p>
+                                           <p className="text-[9px] font-bold text-slate-400 uppercase">
+                                             {en.enrolled_at ? String(en.enrolled_at).split('T')[0] : 'N/A'}
+                                             {en.gateway ? ` · ${en.gateway}` : ''}
+                                           </p>
                                         </div>
                                      </div>
                                      <button 
@@ -4174,7 +4675,8 @@ export default function AdminDashboard() {
              </div>
                  )}
           </div>
-       )}
+              );
+            })()}
 
            {activeTab === 'payments' && (() => {
               const filteredGroups = groupVerifications.filter((g) => {
@@ -7966,11 +8468,11 @@ function doPost(e) {
                     amount={String(matchedVerification?.amountPaidBdt ?? curr.price ?? '0')}
                     date={curr.enrolled_at ? curr.enrolled_at.split('T')[0] : new Date().toLocaleDateString()}
                     transactionId={matchedVerification?.transactionId || curr.transaction_id || 'N/A'}
-                    gateway={matchedVerification?.gateway}
-                    fbGroupUrl={matchedVerification?.fbGroupUrl || matchedCourse?.fbGroupUrl}
-                    telegramGroupUrl={matchedVerification?.telegramGroupUrl || matchedCourse?.telegramGroupUrl}
-                    groupJoinCode={matchedVerification?.groupJoinCode}
-                    groupVerificationStatus={matchedVerification?.groupVerificationStatus}
+                    gateway={matchedVerification?.gateway || curr.gateway}
+                    fbGroupUrl={matchedVerification?.fbGroupUrl || matchedCourse?.fbGroupUrl || curr.fbGroupUrl}
+                    telegramGroupUrl={matchedVerification?.telegramGroupUrl || matchedCourse?.telegramGroupUrl || curr.telegramGroupUrl}
+                    groupJoinCode={matchedVerification?.groupJoinCode || curr.groupJoinCode}
+                    groupVerificationStatus={matchedVerification?.groupVerificationStatus || curr.groupVerificationStatus}
                     logoUrl={siteSettings.logoUrl}
                     officialEmail={siteSettings.officialEmail}
                     officialPhone={siteSettings.officialPhone}

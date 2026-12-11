@@ -1,15 +1,20 @@
 import express, { type Request, type Response } from 'express';
 import { requireFullAdminAuth } from '../admin/authRoutes.ts';
 import {
+  adminCreateStudentAccount,
+  adminSetStudentPassword,
+  completeFirstPasswordSetup,
   completeStudentCredentialSetup,
   completeStudentPasswordReset,
   createStudentOtpChallenge,
   deleteStudentAccountById,
   findStudentById,
+  inspectStudentSessionToken,
+  isRealStudentEmail,
+  issueStudentSessionToken,
   listAllPublicStudents,
   loginStudentWithPassword,
   revokeStudentSessionToken,
-  signStudentSessionToken,
   syncLegacyStudentsFromAdmin,
   toPublicStudentUser,
   updateStudentProfileRecord,
@@ -153,18 +158,21 @@ export function createStudentAuthRouter() {
         return res.status(401).json({ error: 'OTP ভেরিফিকেশন অসম্পূর্ণ।' });
       }
 
-      const { token } = signStudentSessionToken(outcome.student);
-      setStudentSessionCookie(req, res, token);
+      const issued = await issueStudentSessionToken(outcome.student.id);
+      if (!issued) {
+        return res.status(500).json({ error: 'সেশন তৈরি করা যায়নি।' });
+      }
+      setStudentSessionCookie(req, res, issued.token);
       res.setHeader('Cache-Control', 'no-store, private');
 
-      await syncStudentToSupabaseWithTimeout(outcome.student);
+      await syncStudentToSupabaseWithTimeout(issued.student);
 
       return res.json({
         verified: true,
         authenticated: true,
         needsPasswordSetup: false,
-        token,
-        user: toPublicStudentUser(outcome.student),
+        token: issued.token,
+        user: toPublicStudentUser(issued.student),
       });
     } catch (err) {
       console.error('[Student Verify OTP Error]', err);
@@ -172,7 +180,7 @@ export function createStudentAuthRouter() {
     }
   });
 
-  // 2b. Reset forgotten password after OTP verification
+  // 2b. Reset forgotten password after Email OTP verification
   router.post('/reset-password', async (req: Request, res: Response) => {
     try {
       const resetTicket = String(req.body?.resetTicket || '').trim();
@@ -191,20 +199,117 @@ export function createStudentAuthRouter() {
         });
       }
 
-      const { token } = signStudentSessionToken(outcome.student);
-      setStudentSessionCookie(req, res, token);
+      const issued = await issueStudentSessionToken(outcome.student.id);
+      if (!issued) {
+        return res.status(500).json({ error: 'সেশন তৈরি করা যায়নি।' });
+      }
+      setStudentSessionCookie(req, res, issued.token);
       res.setHeader('Cache-Control', 'no-store, private');
 
-      await syncStudentToSupabaseWithTimeout(outcome.student, newPassword);
+      await syncStudentToSupabaseWithTimeout(issued.student, newPassword);
 
       return res.json({
         reset: true,
         authenticated: true,
-        token,
-        user: toPublicStudentUser(outcome.student),
+        token: issued.token,
+        user: toPublicStudentUser(issued.student),
       });
     } catch (err) {
       console.error('[Student Password Reset Error]', err);
+      return res.status(500).json({ error: 'পাসওয়ার্ড পরিবর্তন করা যায়নি।' });
+    }
+  });
+
+  // 2c. Logged-in Student Change Password (Email OTP is mandatory)
+  router.post('/change-password/send-otp', async (req: Request, res: Response) => {
+    try {
+      const token = extractStudentToken(req);
+      const verified = verifyStudentSessionToken(token);
+      if (!verified) {
+        return res.status(401).json({ error: 'লগইন সেশন পাওয়া যায়নি। অনুগ্রহ করে পুনরায় লগইন করুন।' });
+      }
+      const student = findStudentById(verified.sub);
+      if (!student) {
+        return res.status(404).json({ error: 'শিক্ষার্থী অ্যাকাউন্ট পাওয়া যায়নি।' });
+      }
+      if (!isRealStudentEmail(student.email)) {
+        return res.status(400).json({
+          requiresEmail: true,
+          error:
+            'পাসওয়ার্ড পরিবর্তন করতে আপনার অ্যাকাউন্টে একটি বৈধ Email যুক্ত থাকা বাধ্যতামূলক (OTP ভেরিফিকেশনের জন্য)। আগে প্রোফাইলে Email যোগ করুন অথবা অ্যাডমিনের সাথে যোগাযোগ করুন।',
+        });
+      }
+
+      const result = await createStudentOtpChallenge({
+        channel: 'email',
+        identifier: student.email,
+        purpose: 'reset',
+      });
+      if (!result.ok) {
+        return res.status(result.retryAfterSec ? 429 : 400).json({ error: result.error });
+      }
+      res.setHeader('Cache-Control', 'no-store, private');
+      return res.json(result);
+    } catch (err) {
+      console.error('[Student Change Password Send OTP Error]', err);
+      return res.status(500).json({ error: 'ইমেইলে OTP পাঠানো যায়নি।' });
+    }
+  });
+
+  router.post('/change-password/confirm', async (req: Request, res: Response) => {
+    try {
+      const token = extractStudentToken(req);
+      const verified = verifyStudentSessionToken(token);
+      if (!verified) {
+        return res.status(401).json({ error: 'লগইন সেশন পাওয়া যায়নি। অনুগ্রহ করে পুনরায় লগইন করুন।' });
+      }
+      const student = findStudentById(verified.sub);
+      if (!student || !isRealStudentEmail(student.email)) {
+        return res.status(400).json({
+          requiresEmail: true,
+          error: 'পাসওয়ার্ড পরিবর্তন করতে নিবন্ধিত বৈধ Email ও OTP প্রয়োজন।',
+        });
+      }
+
+      const challengeId = String(req.body?.challengeId || '').trim();
+      const code = String(req.body?.code || '').trim();
+      const newPassword = String(req.body?.newPassword || '');
+      if (!challengeId || !code || newPassword.length < 6) {
+        return res.status(400).json({ error: '৬-সংখ্যার Email OTP এবং কমপক্ষে ৬ অক্ষরের নতুন পাসওয়ার্ড দিন।' });
+      }
+
+      const otpOutcome = await verifyStudentOtpChallenge(challengeId, code);
+      if (!otpOutcome.ok || !('resetTicket' in otpOutcome) || !otpOutcome.resetTicket) {
+        return res.status(401).json({
+          error: 'error' in otpOutcome ? otpOutcome.error : 'Email OTP ভেরিফিকেশন ব্যর্থ হয়েছে।',
+        });
+      }
+
+      const resetOutcome = await completeStudentPasswordReset({
+        resetTicket: otpOutcome.resetTicket,
+        newPassword,
+      });
+      if (!resetOutcome.ok || 'error' in resetOutcome) {
+        return res.status(400).json({
+          error: 'error' in resetOutcome ? resetOutcome.error : 'পাসওয়ার্ড পরিবর্তন করা যায়নি।',
+        });
+      }
+
+      const issued = await issueStudentSessionToken(resetOutcome.student.id);
+      if (!issued) {
+        return res.status(500).json({ error: 'সেশন নবায়ন করা যায়নি।' });
+      }
+      setStudentSessionCookie(req, res, issued.token);
+      res.setHeader('Cache-Control', 'no-store, private');
+      await syncStudentToSupabaseWithTimeout(issued.student, newPassword);
+
+      return res.json({
+        changed: true,
+        token: issued.token,
+        user: toPublicStudentUser(issued.student),
+      });
+    } catch (err) {
+      console.error('[Student Change Password Confirm Error]', err);
       return res.status(500).json({ error: 'পাসওয়ার্ড পরিবর্তন করা যায়নি।' });
     }
   });
@@ -230,16 +335,19 @@ export function createStudentAuthRouter() {
         return res.status(outcome.status).json({ error: outcome.error });
       }
 
-      const { token } = signStudentSessionToken(outcome.student);
-      setStudentSessionCookie(req, res, token);
+      const issued = await issueStudentSessionToken(outcome.student.id);
+      if (!issued) {
+        return res.status(500).json({ error: 'সেশন তৈরি করা যায়নি।' });
+      }
+      setStudentSessionCookie(req, res, issued.token);
       res.setHeader('Cache-Control', 'no-store, private');
 
-      await syncStudentToSupabaseWithTimeout(outcome.student, password);
+      await syncStudentToSupabaseWithTimeout(issued.student, password);
 
       return res.json({
         authenticated: true,
-        token,
-        user: toPublicStudentUser(outcome.student),
+        token: issued.token,
+        user: toPublicStudentUser(issued.student),
       });
     } catch (err) {
       console.error('[Student Complete Setup Error]', err);
@@ -247,46 +355,137 @@ export function createStudentAuthRouter() {
     }
   });
 
-  // 4. Subsequent logins using User ID OR Email OR Phone + Password (OTP-verified accounts only)
+  // 3b. First-time self password setup for Admin-created student IDs (Name + Number matched)
+  router.post('/complete-first-password', async (req: Request, res: Response) => {
+    try {
+      const setupTicket = String(req.body?.setupTicket || '').trim();
+      const newPassword = String(req.body?.newPassword ?? req.body?.password ?? '');
+      const userId = req.body?.userId ? String(req.body.userId).trim() : undefined;
+
+      const outcome = await completeFirstPasswordSetup({
+        setupTicket,
+        newPassword,
+        userId,
+      });
+
+      if ('error' in outcome) {
+        return res.status(outcome.status).json({ error: outcome.error });
+      }
+
+      await syncStudentToSupabaseWithTimeout(outcome.student, newPassword);
+      res.setHeader('Cache-Control', 'no-store, private');
+
+      return res.json({
+        passwordSet: true,
+        studentId: outcome.student.studentId,
+        fullName: outcome.student.full_name,
+        phone: outcome.student.phone,
+        userId: outcome.student.userId,
+      });
+    } catch (err) {
+      console.error('[Student Complete First Password Error]', err);
+      return res.status(500).json({ error: 'পাসওয়ার্ড সেট করা যায়নি।' });
+    }
+  });
+
+  // 4. Subsequent logins using Name + Number + Password (or User ID / Email / Roll + Password)
   router.post('/login-password', async (req: Request, res: Response) => {
     const identifier = String(req.body?.identifier || '').trim();
     const password = String(req.body?.password || '');
+    const fullName = req.body?.fullName ? String(req.body.fullName).trim() : undefined;
 
-    const outcome = loginStudentWithPassword({ identifier, password });
+    const outcome = loginStudentWithPassword({ identifier, password, fullName });
     if ('error' in outcome) {
       return res.status(outcome.status).json({
         error: outcome.error,
         requiresOtp: Boolean(outcome.requiresOtp),
+        needsAdminNameMatch: Boolean(outcome.needsAdminNameMatch),
       });
     }
 
-    const { token } = signStudentSessionToken(outcome.student);
-    setStudentSessionCookie(req, res, token);
+    if ('needsFirstPasswordSetup' in outcome && outcome.needsFirstPasswordSetup) {
+      res.setHeader('Cache-Control', 'no-store, private');
+      return res.json({
+        authenticated: false,
+        needsFirstPasswordSetup: true,
+        setupTicket: outcome.setupTicket,
+        suggestedUserId: outcome.suggestedUserId,
+        student: {
+          studentId: outcome.student.studentId,
+          fullName: outcome.student.full_name,
+          mobile: outcome.student.phone,
+          phone: outcome.student.phone,
+        },
+      });
+    }
+
+    if ('needsEmailLoginOtp' in outcome && outcome.needsEmailLoginOtp) {
+      const otp = await createStudentOtpChallenge({
+        channel: 'email',
+        identifier: outcome.student.email,
+        purpose: 'login',
+      });
+      if (!otp.ok || !otp.challengeId) {
+        return res.status(otp.retryAfterSec ? 429 : 400).json({
+          error: otp.error || 'ইমেইলে OTP পাঠানো যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।',
+        });
+      }
+      res.setHeader('Cache-Control', 'no-store, private');
+      return res.json({
+        authenticated: false,
+        needsEmailLoginOtp: true,
+        challengeId: otp.challengeId,
+        maskedTarget: otp.maskedTarget,
+        fromTarget: otp.fromTarget,
+        deliveredVia: otp.deliveredVia,
+        previewCode: otp.previewCode,
+        email: outcome.student.email,
+      });
+    }
+
+    const issued = await issueStudentSessionToken(outcome.student.id);
+    if (!issued) {
+      return res.status(500).json({ error: 'সেশন তৈরি করা যায়নি।' });
+    }
+    setStudentSessionCookie(req, res, issued.token);
     res.setHeader('Cache-Control', 'no-store, private');
 
-    await syncStudentToSupabaseWithTimeout(outcome.student, password);
+    await syncStudentToSupabaseWithTimeout(issued.student, password);
 
     return res.json({
       authenticated: true,
-      token,
-      user: toPublicStudentUser(outcome.student),
+      token: issued.token,
+      user: toPublicStudentUser(issued.student),
     });
   });
 
-  // 5. Restore student session
+  // 5. Restore & heartbeat-verify single-device student session
   router.get('/session', (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store, private');
     const token = extractStudentToken(req);
-    const verified = verifyStudentSessionToken(token);
-    if (!verified || !token) {
-      return res.json({ authenticated: false, user: null, token: null });
+    if (!token) {
+      return res.json({ authenticated: false, sessionReplaced: false, user: null, token: null });
     }
-    const student = findStudentById(verified.sub);
+    const inspected = inspectStudentSessionToken(token);
+    if (!('session' in inspected)) {
+      if (inspected.reason === 'REPLACED' || inspected.reason === 'REVOKED' || inspected.reason === 'EXPIRED') {
+        clearStudentSessionCookie(req, res);
+      }
+      return res.json({
+        authenticated: false,
+        sessionReplaced: inspected.reason === 'REPLACED',
+        user: null,
+        token: null,
+      });
+    }
+    const student = findStudentById(inspected.session.sub);
     if (!student || !student.otpVerified) {
-      return res.json({ authenticated: false, user: null, token: null });
+      clearStudentSessionCookie(req, res);
+      return res.json({ authenticated: false, sessionReplaced: false, user: null, token: null });
     }
     return res.json({
       authenticated: true,
+      sessionReplaced: false,
       token,
       user: toPublicStudentUser(student),
     });
@@ -420,6 +619,71 @@ export function createStudentAuthRouter() {
       } catch (err) {
         console.error('[Admin Update Student Error]', err);
         return res.status(500).json({ error: 'শিক্ষার্থীর তথ্য আপডেট করা যায়নি।' });
+      }
+    }
+  );
+
+  router.post('/admin/create-student', requireFullAdminAuth, async (req: Request, res: Response) => {
+    try {
+      const body = req.body || {};
+      const outcome = await adminCreateStudentAccount({
+        full_name: body.full_name,
+        phone: body.phone || body.mobile,
+        email: body.email,
+        fatherName: body.fatherName,
+        motherName: body.motherName,
+        parentPhone: body.parentPhone,
+        institute: body.institute,
+        studentClass: body.studentClass,
+        address: body.address,
+        sscYear: body.sscYear,
+        hscYear: body.hscYear,
+        gender: body.gender,
+        bloodGroup: body.bloodGroup,
+        clientMaxRoll: Number(body.clientMaxRoll || 0),
+      });
+
+      if ('error' in outcome) {
+        return res.status(outcome.status).json({ error: outcome.error });
+      }
+
+      await syncStudentToSupabaseWithTimeout(outcome.student);
+      res.setHeader('Cache-Control', 'no-store, private');
+      return res.json({
+        created: true,
+        user: toPublicStudentUser(outcome.student),
+      });
+    } catch (err) {
+      console.error('[Admin Create Student Error]', err);
+      return res.status(500).json({ error: 'নতুন শিক্ষার্থী আইডি তৈরি করা যায়নি।' });
+    }
+  });
+
+  router.post(
+    '/admin/students/:userId/set-password',
+    requireFullAdminAuth,
+    async (req: Request, res: Response) => {
+      try {
+        const targetId = String(req.params.userId || '').trim();
+        const newPassword = String(req.body?.newPassword || '');
+        if (!targetId) {
+          return res.status(400).json({ error: 'Student userId is required.' });
+        }
+
+        const outcome = await adminSetStudentPassword(targetId, newPassword);
+        if ('error' in outcome) {
+          return res.status(outcome.status).json({ error: outcome.error });
+        }
+
+        await syncStudentToSupabaseWithTimeout(outcome.student, newPassword);
+        res.setHeader('Cache-Control', 'no-store, private');
+        return res.json({
+          updated: true,
+          user: toPublicStudentUser(outcome.student),
+        });
+      } catch (err) {
+        console.error('[Admin Set Student Password Error]', err);
+        return res.status(500).json({ error: 'শিক্ষার্থীর পাসওয়ার্ড পরিবর্তন করা যায়নি।' });
       }
     }
   );

@@ -21,6 +21,8 @@ export interface StudentUserMetadata {
   sscYear?: string;
   hscYear?: string;
   isVerified?: boolean;
+  hasPassword?: boolean;
+  adminCreated?: boolean;
   qrToken?: string;
   lockedIdentity?: {
     fullName?: boolean;
@@ -43,6 +45,8 @@ interface AuthContextType {
   adminToken: string | null;
   studentToken: string | null;
   loading: boolean;
+  sessionReplacedNotice: string | null;
+  clearSessionNotice: () => void;
   setStudentAuthenticated: (token: string, studentUser: User) => void;
   updateStudentProfile: (updates: Partial<StudentUserMetadata> & { email?: string }) => Promise<{
     ok: boolean;
@@ -62,6 +66,8 @@ const AuthContext = createContext<AuthContextType>({
   adminToken: null,
   studentToken: null,
   loading: true,
+  sessionReplacedNotice: null,
+  clearSessionNotice: () => {},
   setStudentAuthenticated: () => {},
   updateStudentProfile: async () => ({ ok: false }),
   setAdminAuthenticated: () => {},
@@ -109,8 +115,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [studentToken, setStudentToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sessionReplacedNotice, setSessionReplacedNotice] = useState<string | null>(null);
+
+  const clearSessionNotice = useCallback(() => {
+    setSessionReplacedNotice(null);
+  }, []);
 
   const setStudentAuthenticated = useCallback((token: string, studentUser: User) => {
+    setSessionReplacedNotice(null);
     setIsAdmin(false);
     setAdminRole(null);
     setAdminToken(null);
@@ -240,46 +252,60 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       // 2. Check server-verified Student session
+      let serverResponded = false;
       try {
         const stRes = await fetch('/api/student/auth/session', {
           cache: 'no-store',
           credentials: 'same-origin',
         });
         if (stRes.ok) {
+          serverResponded = true;
           const stData = await stRes.json();
           if (active && stData?.authenticated && stData?.user) {
             setStudentAuthenticated(stData.token || '', stData.user);
             setLoading(false);
             return;
           }
+          if (active) {
+            localStorage.removeItem('restored_user');
+            setUser(null);
+            setStudentToken(null);
+            if (stData?.sessionReplaced) {
+              setSessionReplacedNotice(
+                'আপনার আইডি অন্য একটি ডিভাইসে লগইন হওয়ায় এই ডিভাইস থেকে স্বয়ংক্রিয়ভাবে লগআউট করা হয়েছে।'
+              );
+            }
+          }
         }
       } catch {
-        // ignore and inspect local fallback
+        // Network unreachable — inspect offline local fallback below
       }
 
       if (!active) return;
 
-      // 3. Fallback: Only restore existing verified student session from localStorage if server has no record
-      const savedUser = localStorage.getItem('restored_user');
-      if (savedUser) {
-        try {
-          const parsedUser = JSON.parse(savedUser);
-          const allUsers = JSON.parse(localStorage.getItem('restored_users') || '[]');
-          const latestInfo = Array.isArray(allUsers)
-            ? allUsers.find((u: any) => u.id === parsedUser.id || u.email === parsedUser.email)
-            : null;
-          const finalUser = latestInfo || parsedUser;
+      // 3. Fallback: Only restore existing verified student session from localStorage if server is offline
+      if (!serverResponded) {
+        const savedUser = localStorage.getItem('restored_user');
+        if (savedUser) {
+          try {
+            const parsedUser = JSON.parse(savedUser);
+            const allUsers = JSON.parse(localStorage.getItem('restored_users') || '[]');
+            const latestInfo = Array.isArray(allUsers)
+              ? allUsers.find((u: any) => u.id === parsedUser.id || u.email === parsedUser.email)
+              : null;
+            const finalUser = latestInfo || parsedUser;
 
-          if (finalUser?.user_metadata?.isVerified) {
-            setUser(finalUser);
-            setIsAdmin(false);
-            setAdminToken(null);
-            localStorage.setItem('restored_user', JSON.stringify(finalUser));
-          } else {
+            if (finalUser?.user_metadata?.isVerified) {
+              setUser(finalUser);
+              setIsAdmin(false);
+              setAdminToken(null);
+              localStorage.setItem('restored_user', JSON.stringify(finalUser));
+            } else {
+              localStorage.removeItem('restored_user');
+            }
+          } catch {
             localStorage.removeItem('restored_user');
           }
-        } catch {
-          localStorage.removeItem('restored_user');
         }
       }
       if (active) setLoading(false);
@@ -291,6 +317,62 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [setAdminAuthenticated, setStudentAuthenticated]);
 
+  // Continuous single-device session enforcement while a student is signed in
+  useEffect(() => {
+    if (!user || isAdmin) return;
+    let active = true;
+
+    const verifySingleDeviceSession = async () => {
+      try {
+        const headers: Record<string, string> = {};
+        if (studentToken) {
+          headers['Authorization'] = `Bearer ${studentToken}`;
+        }
+        const res = await fetch('/api/student/auth/session', {
+          cache: 'no-store',
+          credentials: 'same-origin',
+          headers,
+        });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => ({}));
+        if (!active) return;
+
+        if (data && data.authenticated === false) {
+          localStorage.removeItem('restored_user');
+          setUser(null);
+          setStudentToken(null);
+          setSessionReplacedNotice(
+            data.sessionReplaced
+              ? 'আপনার স্টুডেন্ট আইডি অন্য একটি ডিভাইসে লগইন হয়েছে, তাই এই ডিভাইস থেকে স্বয়ংক্রিয়ভাবে লগআউট করা হয়েছে।'
+              : 'আপনার লগইন সেশনটি সমাপ্ত হয়েছে। অনুগ্রহ করে পুনরায় লগইন করুন।'
+          );
+        }
+      } catch {
+        // Ignore transient offline network errors
+      }
+    };
+
+    const intervalId = window.setInterval(verifySingleDeviceSession, 8000);
+    const onFocus = () => {
+      void verifySingleDeviceSession();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void verifySingleDeviceSession();
+      }
+    };
+
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [user, isAdmin, studentToken]);
+
   return (
     <AuthContext.Provider
       value={{
@@ -300,12 +382,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         adminToken,
         studentToken,
         loading,
+        sessionReplacedNotice,
+        clearSessionNotice,
         setStudentAuthenticated,
         updateStudentProfile,
         setAdminAuthenticated,
         signOut,
       }}
     >
+      {sessionReplacedNotice && (
+        <div
+          role="alert"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-[400] max-w-md w-[calc(100%-2rem)] bg-amber-600 text-white px-4 py-3 rounded-2xl shadow-2xl border border-amber-400 flex items-center justify-between gap-3 text-xs font-bold"
+        >
+          <span>{sessionReplacedNotice}</span>
+          <button
+            type="button"
+            onClick={clearSessionNotice}
+            className="px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-white shrink-0 font-black"
+          >
+            OK
+          </button>
+        </div>
+      )}
       {children}
     </AuthContext.Provider>
   );

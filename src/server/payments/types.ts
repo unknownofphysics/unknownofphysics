@@ -5,6 +5,7 @@ export type PaymentGateway =
   | 'ATM_CARD'
   | 'BANK'
   | 'SSLCOMMERZ'
+  | 'OFFLINE'
   | 'AUTO';
 
 export type PaymentStatus = 'PENDING' | 'SUCCESS' | 'FAILED' | 'CANCELLED' | 'REFUNDED';

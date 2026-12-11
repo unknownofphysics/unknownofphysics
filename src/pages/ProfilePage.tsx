@@ -54,7 +54,7 @@ const CLASS_OPTIONS = [
 ];
 
 export default function ProfilePage() {
-  const { user, signOut, updateStudentProfile } = useAuth();
+  const { user, studentToken, setStudentAuthenticated, signOut, updateStudentProfile } = useAuth();
   const navigate = useNavigate();
   const [enrollments, setEnrollments] = useState<any[]>([]);
   const [downloading, setDownloading] = useState<string | null>(null);
@@ -64,6 +64,20 @@ export default function ProfilePage() {
   const [editLoading, setEditLoading] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [saveToast, setSaveToast] = useState<string | null>(null);
+
+  // Email-OTP Mandatory Password Change Modal States
+  const [showChangePassModal, setShowChangePassModal] = useState(false);
+  const [changePassStep, setChangePassStep] = useState<'SEND' | 'VERIFY'>('SEND');
+  const [changePassChallengeId, setChangePassChallengeId] = useState('');
+  const [changePassMaskedEmail, setChangePassMaskedEmail] = useState('');
+  const [changePassDeliveredVia, setChangePassDeliveredVia] = useState('');
+  const [changePassPreviewCode, setChangePassPreviewCode] = useState<string | null>(null);
+  const [changePassOtp, setChangePassOtp] = useState('');
+  const [changePassNew, setChangePassNew] = useState('');
+  const [changePassConfirm, setChangePassConfirm] = useState('');
+  const [changePassLoading, setChangePassLoading] = useState(false);
+  const [changePassError, setChangePassError] = useState<string | null>(null);
+  const [changePassRequiresEmail, setChangePassRequiresEmail] = useState(false);
   const [editData, setEditData] = useState({
     displayName: '',
     photoURL: '',
@@ -261,6 +275,106 @@ export default function ProfilePage() {
     setTimeout(() => setSaveToast(null), 4000);
   };
 
+  const openChangePasswordModal = () => {
+    setChangePassStep('SEND');
+    setChangePassChallengeId('');
+    setChangePassMaskedEmail('');
+    setChangePassDeliveredVia('');
+    setChangePassPreviewCode(null);
+    setChangePassOtp('');
+    setChangePassNew('');
+    setChangePassConfirm('');
+    setChangePassError(null);
+    setChangePassRequiresEmail(false);
+    setShowChangePassModal(true);
+  };
+
+  const handleSendChangePassOtp = async () => {
+    setChangePassError(null);
+    setChangePassRequiresEmail(false);
+    setChangePassLoading(true);
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (studentToken) {
+        headers['Authorization'] = `Bearer ${studentToken}`;
+      }
+      const res = await fetch('/api/student/auth/change-password/send-otp', {
+        method: 'POST',
+        headers,
+        credentials: 'same-origin',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.challengeId) {
+        if (data.requiresEmail) {
+          setChangePassRequiresEmail(true);
+        }
+        setChangePassError(data.error || 'ইমেইল OTP পাঠানো যায়নি।');
+        return;
+      }
+
+      setChangePassChallengeId(data.challengeId);
+      setChangePassMaskedEmail(data.maskedTarget || user?.email || '');
+      setChangePassDeliveredVia(data.deliveredVia || 'PREVIEW_FALLBACK');
+      setChangePassPreviewCode(data.previewCode || null);
+      setChangePassStep('VERIFY');
+    } catch {
+      setChangePassError('সার্ভারের সাথে সংযোগ ব্যর্থ হয়েছে।');
+    } finally {
+      setChangePassLoading(false);
+    }
+  };
+
+  const handleConfirmChangePass = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setChangePassError(null);
+    if (changePassOtp.trim().length !== 6) {
+      setChangePassError('৬-সংখ্যার ইমেইল OTP কোড লিখুন।');
+      return;
+    }
+    if (changePassNew.length < 6) {
+      setChangePassError('নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।');
+      return;
+    }
+    if (changePassNew !== changePassConfirm) {
+      setChangePassError('নতুন পাসওয়ার্ড দুটি মিলছে না।');
+      return;
+    }
+
+    setChangePassLoading(true);
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (studentToken) {
+        headers['Authorization'] = `Bearer ${studentToken}`;
+      }
+      const res = await fetch('/api/student/auth/change-password/confirm', {
+        method: 'POST',
+        headers,
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          challengeId: changePassChallengeId,
+          code: changePassOtp.trim(),
+          newPassword: changePassNew,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.changed) {
+        setChangePassError(data.error || 'পাসওয়ার্ড পরিবর্তন করা যায়নি।');
+        return;
+      }
+
+      if (data.user) {
+        setStudentAuthenticated(data.token || '', data.user);
+      }
+      setShowChangePassModal(false);
+      setSaveToast('ইমেইল OTP যাচাইয়ের মাধ্যমে পাসওয়ার্ড সফলভাবে পরিবর্তন করা হয়েছে!');
+      setTimeout(() => setSaveToast(null), 5000);
+    } catch {
+      setChangePassError('পাসওয়ার্ড পরিবর্তন করতে সমস্যা হয়েছে।');
+    } finally {
+      setChangePassLoading(false);
+    }
+  };
+
   if (!user) return null;
 
   const meta = user.user_metadata || {};
@@ -433,6 +547,15 @@ export default function ProfilePage() {
                 className="w-full mt-7 bg-slate-900 dark:bg-blue-600 text-white py-3.5 rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-blue-600 dark:hover:bg-blue-500 transition-colors"
               >
                 Update Profile Details
+              </button>
+
+              <button
+                type="button"
+                onClick={openChangePasswordModal}
+                className="w-full mt-3 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 py-3.5 rounded-2xl font-black uppercase tracking-widest text-xs border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-600 hover:text-white transition-colors flex items-center justify-center gap-2"
+              >
+                <KeyRound size={15} />
+                Change Password (Email OTP)
               </button>
 
               <button
@@ -1126,6 +1249,184 @@ export default function ProfilePage() {
                   {editLoading ? 'Saving Changes...' : 'Save Student Profile'}
                 </button>
               </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Email-OTP Mandatory Password Change Modal */}
+      <AnimatePresence>
+        {showChangePassModal && (
+          <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 overflow-y-auto">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => !changePassLoading && setShowChangePassModal(false)}
+              className="fixed inset-0 bg-slate-900/70 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="relative z-10 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full max-w-md rounded-[2.25rem] shadow-2xl p-6 sm:p-7 space-y-5"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-widest text-indigo-600 dark:text-indigo-400">
+                    Email OTP Required
+                  </p>
+                  <h3 className="text-lg font-black text-slate-900 dark:text-white">
+                    পাসওয়ার্ড পরিবর্তন করুন
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => !changePassLoading && setShowChangePassModal(false)}
+                  className="p-2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {changePassStep === 'SEND' ? (
+                <div className="space-y-4">
+                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+                    <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                      নিরাপত্তার জন্য পাসওয়ার্ড পরিবর্তনে আপনার নিবন্ধিত <span className="text-indigo-600 dark:text-indigo-400">ইমেইল OTP ভেরিফিকেশন</span> বাধ্যতামূলক।
+                    </p>
+                    <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                      Registered Email:{' '}
+                      <span className="font-mono text-slate-900 dark:text-white">
+                        {displayEmail === 'Not added yet' ? 'যুক্ত করা হয়নি' : displayEmail}
+                      </span>
+                    </p>
+                  </div>
+
+                  {displayEmail === 'Not added yet' && (
+                    <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs font-bold text-amber-800 dark:text-amber-200 space-y-2">
+                      <p>
+                        আপনার প্রোফাইলে ইমেইল যুক্ত নেই। পাসওয়ার্ড পরিবর্তন করতে প্রোফাইলে ইমেইল যোগ করুন অথবা অ্যাডমিনের সাথে যোগাযোগ করুন (অ্যাডমিন OTP ছাড়াই পরিবর্তন করতে পারবেন)।
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowChangePassModal(false);
+                          setIsEditing(true);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-[11px] font-black"
+                      >
+                        এখনই Email যোগ করুন
+                      </button>
+                    </div>
+                  )}
+
+                  {changePassError && (
+                    <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-xs font-bold text-red-700 dark:text-red-300 space-y-2">
+                      <p>{changePassError}</p>
+                      {changePassRequiresEmail && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowChangePassModal(false);
+                            setIsEditing(true);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-[11px] font-black"
+                        >
+                          Edit Profile-এ Email যোগ করুন
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={changePassLoading || displayEmail === 'Not added yet'}
+                    onClick={handleSendChangePassOtp}
+                    className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white py-3.5 rounded-2xl font-black uppercase tracking-widest text-xs flex items-center justify-center gap-2 transition-colors"
+                  >
+                    {changePassLoading ? <Loader2 size={16} className="animate-spin" /> : <Mail size={16} />}
+                    <span>Send Email Verification OTP</span>
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleConfirmChangePass} className="space-y-4">
+                  <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs space-y-1">
+                    <p className="font-bold text-slate-700 dark:text-slate-200">
+                      OTP পাঠানো হয়েছে:{' '}
+                      <span className="font-mono text-indigo-600 dark:text-indigo-400">
+                        {changePassMaskedEmail}
+                      </span>
+                    </p>
+                    {changePassDeliveredVia === 'PREVIEW_FALLBACK' && changePassPreviewCode && (
+                      <p className="font-mono text-sm font-black text-emerald-600 dark:text-emerald-400">
+                        Preview OTP: {changePassPreviewCode}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-500">
+                      6-Digit Email OTP *
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      required
+                      value={changePassOtp}
+                      onChange={(e) => setChangePassOtp(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
+                      placeholder="000000"
+                      className="w-full px-4 py-3 bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 rounded-xl font-mono font-black text-center text-xl tracking-[0.4em] text-indigo-600 dark:text-indigo-400 outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-500">
+                      New Password (কমপক্ষে ৬ অক্ষর) *
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={changePassNew}
+                      onChange={(e) => setChangePassNew(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-sm text-slate-900 dark:text-white outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-500">
+                      Confirm New Password *
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={changePassConfirm}
+                      onChange={(e) => setChangePassConfirm(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-sm text-slate-900 dark:text-white outline-none"
+                    />
+                  </div>
+
+                  {changePassError && (
+                    <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-xs font-bold text-red-700 dark:text-red-300">
+                      {changePassError}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={changePassLoading}
+                    className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white py-3.5 rounded-2xl font-black uppercase tracking-widest text-xs flex items-center justify-center gap-2 transition-colors"
+                  >
+                    {changePassLoading ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+                    <span>Verify OTP &amp; Change Password</span>
+                  </button>
+                </form>
+              )}
             </motion.div>
           </div>
         )}

@@ -21,6 +21,8 @@ export interface StudentAccountRecord {
   studentId: string; // Sequential Roll: UOP-00001, UOP-00002, ...
   userId: string | null;
   passwordHash: string | null;
+  activeSessionJti?: string | null;
+  adminCreated?: boolean;
   otpVerified: boolean;
   verifiedChannel: 'email' | 'phone';
   email: string;
@@ -50,6 +52,8 @@ export interface PublicStudentUser {
     avatar_url: string;
     studentId: string;
     userId?: string;
+    hasPassword?: boolean;
+    adminCreated?: boolean;
     mobile: string;
     address: string;
     fatherName: string;
@@ -98,9 +102,10 @@ export interface VerifiedStudentSession {
 
 interface SetupTicketPayload {
   tid: string;
-  purpose?: 'setup' | 'reset';
+  purpose?: 'setup' | 'reset' | 'admin_first_password';
   channel: 'email' | 'phone';
   identifier: string;
+  studentInternalId?: string;
   fullNameHint?: string;
   exp: number;
 }
@@ -218,6 +223,18 @@ export function normalizeStudentPhone(phone: string | undefined | null): string 
 
 export function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+export function isRealStudentEmail(email: string | undefined | null): boolean {
+  const clean = normalizeStudentEmail(email);
+  return Boolean(clean && isValidEmail(clean) && !clean.endsWith('@uop-mobile.com'));
+}
+
+export function normalizeStudentNameForMatch(name: string | undefined | null): string {
+  return String(name || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
 }
 
 export function isValidPhone(phone: string): boolean {
@@ -534,6 +551,8 @@ export function toPublicStudentUser(rec: StudentAccountRecord): PublicStudentUse
       avatar_url: rec.avatar_url || avatarFallback,
       studentId: rec.studentId,
       userId: rec.userId || undefined,
+      hasPassword: Boolean(rec.passwordHash),
+      adminCreated: Boolean(rec.adminCreated),
       mobile: rec.phone || '',
       address: rec.address || '',
       fatherName: rec.fatherName || '',
@@ -636,6 +655,14 @@ export async function createStudentOtpChallenge(params: {
   hasPasswordSetup?: boolean;
 }> {
   const purpose = params.purpose === 'reset' ? 'reset' : 'login';
+  if (purpose === 'reset' && params.channel !== 'email') {
+    return {
+      ok: false,
+      error:
+        'পাসওয়ার্ড পরিবর্তন বা রিসেট করতে নিবন্ধিত Email-এ OTP যাচাই করা বাধ্যতামূলক। একাউন্টে Email না থাকলে অ্যাডমিনের সাথে যোগাযোগ করুন।',
+    };
+  }
+
   const cleanIdentifier =
     params.channel === 'email'
       ? normalizeStudentEmail(params.identifier)
@@ -649,10 +676,11 @@ export async function createStudentOtpChallenge(params: {
   }
 
   const existing = findStudentByChannel(params.channel, cleanIdentifier);
-  if (purpose === 'reset' && (!existing || !existing.otpVerified)) {
+  if (purpose === 'reset' && (!existing || !existing.otpVerified || !isRealStudentEmail(existing.email))) {
     return {
       ok: false,
-      error: 'এই ইমেইল বা ফোন নম্বরে কোনো নিবন্ধিত অ্যাকাউন্ট পাওয়া যায়নি।',
+      error:
+        'এই ইমেইলে কোনো নিবন্ধিত শিক্ষার্থী অ্যাকাউন্ট পাওয়া যায়নি। একাউন্টে ইমেইল যুক্ত না থাকলে অ্যাডমিনের সাথে যোগাযোগ করুন।',
     };
   }
 
@@ -836,7 +864,7 @@ export async function verifyStudentOtpChallenge(
     };
   }
 
-  if (existing && existing.userId && existing.passwordHash) {
+  if (existing && existing.passwordHash) {
     // Ensure otpVerified is marked true cleanly
     if (!existing.otpVerified) {
       await withStudentsLock((state) => {
@@ -1058,22 +1086,276 @@ export async function completeStudentPasswordReset(params: {
   });
 }
 
-export function loginStudentWithPassword(params: {
-  identifier: string;
-  password: string;
-}):
-  | { ok: true; student: StudentAccountRecord }
-  | { ok: false; status: number; requiresOtp?: boolean; error: string } {
-  loadStudentsState();
-  const rawId = String(params.identifier || '').trim();
-  const password = String(params.password || '');
+const loginAttemptMap = new Map<string, { failures: number; lockedUntil: number }>();
 
-  if (!rawId || !password) {
+function checkLoginRateLimit(key: string): string | null {
+  const rec = loginAttemptMap.get(key);
+  if (!rec) return null;
+  if (Date.now() < rec.lockedUntil) {
+    const waitSec = Math.ceil((rec.lockedUntil - Date.now()) / 1000);
+    return `অতিরিক্ত ভুল চেষ্টার কারণে সাময়িকভাবে ব্লক করা হয়েছে। ${waitSec} সেকেন্ড পর আবার চেষ্টা করুন।`;
+  }
+  if (rec.lockedUntil > 0 && Date.now() >= rec.lockedUntil) {
+    loginAttemptMap.delete(key);
+  }
+  return null;
+}
+
+function recordLoginFailure(key: string): void {
+  const prev = loginAttemptMap.get(key) || { failures: 0, lockedUntil: 0 };
+  const nextFailures = prev.failures + 1;
+  loginAttemptMap.set(key, {
+    failures: nextFailures,
+    lockedUntil: nextFailures >= 10 ? Date.now() + 5 * 60_000 : 0,
+  });
+}
+
+function clearLoginFailures(key: string): void {
+  loginAttemptMap.delete(key);
+}
+
+export async function adminCreateStudentAccount(params: {
+  full_name: string;
+  phone: string;
+  email?: string;
+  fatherName?: string;
+  motherName?: string;
+  parentPhone?: string;
+  institute?: string;
+  studentClass?: string;
+  address?: string;
+  sscYear?: string;
+  hscYear?: string;
+  gender?: string;
+  bloodGroup?: string;
+  clientMaxRoll?: number;
+}): Promise<{ ok: true; student: StudentAccountRecord } | { ok: false; status: number; error: string }> {
+  const cleanName = String(params.full_name || '').trim().replace(/\s+/g, ' ').slice(0, 100);
+  if (cleanName.length < 2) {
+    return { ok: false, status: 400, error: 'শিক্ষার্থীর সঠিক নাম লিখুন।' };
+  }
+
+  const cleanPhone = normalizeStudentPhone(params.phone);
+  if (!isValidPhone(cleanPhone)) {
+    return { ok: false, status: 400, error: 'সঠিক মোবাইল নম্বর দিন (যেমন: 017XXXXXXXX)।' };
+  }
+
+  const rawEmail = params.email ? normalizeStudentEmail(params.email) : '';
+  if (rawEmail && !isValidEmail(rawEmail)) {
+    return { ok: false, status: 400, error: 'সঠিক ইমেইল ঠিকানা দিন অথবা ঘরটি খালি রাখুন।' };
+  }
+
+  return withStudentsLock((state) => {
+    const phoneConflict = state.students.find((s) => normalizeStudentPhone(s.phone) === cleanPhone);
+    if (phoneConflict) {
+      return {
+        ok: false,
+        status: 409,
+        error: `এই মোবাইল নম্বর (${cleanPhone}) দিয়ে ইতিমধ্যে Student ID (${phoneConflict.studentId}) তৈরি করা আছে।`,
+      };
+    }
+
+    if (rawEmail) {
+      const emailConflict = state.students.find((s) => normalizeStudentEmail(s.email) === rawEmail);
+      if (emailConflict) {
+        return {
+          ok: false,
+          status: 409,
+          error: `এই ইমেইল (${rawEmail}) ইতিমধ্যে অন্য শিক্ষার্থী (${emailConflict.studentId}) ব্যবহার করছেন।`,
+        };
+      }
+    }
+
+    const roll = allocateNextStudentRoll(state, params.clientMaxRoll);
+    const id = `ph-${cleanPhone}`;
+    const finalEmail = rawEmail || `${cleanPhone}@uop-mobile.com`;
+    const nowIso = new Date().toISOString();
+    const fatherName = String(params.fatherName || '').trim().slice(0, 100);
+    const motherName = String(params.motherName || '').trim().slice(0, 100);
+    const parentPhone = String(params.parentPhone || '').trim().slice(0, 30);
+
+    const created: StudentAccountRecord = {
+      id,
+      studentId: roll,
+      userId: null,
+      passwordHash: null,
+      activeSessionJti: null,
+      adminCreated: true,
+      otpVerified: true,
+      verifiedChannel: 'phone',
+      email: finalEmail,
+      phone: cleanPhone,
+      full_name: cleanName,
+      fatherName,
+      motherName,
+      gender: String(params.gender || '').trim().slice(0, 24),
+      bloodGroup: String(params.bloodGroup || '').trim().slice(0, 10),
+      parentPhone,
+      address: String(params.address || '').trim().slice(0, 250),
+      institute: String(params.institute || '').trim().slice(0, 150),
+      studentClass: String(params.studentClass || '').trim().slice(0, 60),
+      sscYear: String(params.sscYear || '').trim().slice(0, 12),
+      hscYear: String(params.hscYear || '').trim().slice(0, 12),
+      avatar_url: `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(roll)}`,
+      lockedIdentity: {
+        fullName: false,
+        fatherName: Boolean(fatherName),
+        motherName: Boolean(motherName),
+        parentPhone: Boolean(parentPhone),
+      },
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    state.students.push(created);
+    return { ok: true, student: created };
+  });
+}
+
+export async function adminSetStudentPassword(
+  studentInternalId: string,
+  newPassword: string
+): Promise<{ ok: true; student: StudentAccountRecord } | { ok: false; status: number; error: string }> {
+  const password = String(newPassword || '');
+  if (password.length < 6) {
+    return { ok: false, status: 400, error: 'নতুন পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' };
+  }
+
+  return withStudentsLock((state) => {
+    const target = state.students.find((s) => s.id === studentInternalId);
+    if (!target) {
+      return { ok: false, status: 404, error: 'শিক্ষার্থী অ্যাকাউন্ট খুঁজে পাওয়া যায়নি।' };
+    }
+    if (!target.userId) {
+      const slugBase = String(target.studentId || target.id)
+        .toLowerCase()
+        .replace(/[^a-z0-9_.-]/g, '_');
+      target.userId = slugBase.slice(0, 28);
+    }
+    target.passwordHash = hashStudentPassword(password);
+    target.otpVerified = true;
+    target.activeSessionJti = null; // Force re-login cleanly with new password
+    target.updatedAt = new Date().toISOString();
+    return { ok: true, student: target };
+  });
+}
+
+export async function completeFirstPasswordSetup(params: {
+  setupTicket: string;
+  newPassword: string;
+  userId?: string;
+}): Promise<{ ok: true; student: StudentAccountRecord } | { ok: false; status: number; error: string }> {
+  const payload = verifySetupTicket(params.setupTicket);
+  if (!payload || payload.purpose !== 'admin_first_password' || !payload.studentInternalId) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'পাসওয়ার্ড সেট করার সেশনের মেয়াদ শেষ হয়েছে। অনুগ্রহ করে আবার নাম ও নম্বর দিয়ে চেষ্টা করুন।',
+    };
+  }
+
+  const password = String(params.newPassword || '');
+  if (password.length < 6) {
+    return { ok: false, status: 400, error: 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' };
+  }
+
+  const requestedUserId = params.userId ? String(params.userId).trim() : '';
+  if (requestedUserId && !/^[a-zA-Z0-9_.-]{3,32}$/.test(requestedUserId)) {
     return {
       ok: false,
       status: 400,
-      error: 'User ID / Email / Phone এবং Password লিখুন।',
+      error: 'User ID ৩ থেকে ৩২ অক্ষরের মধ্যে হতে হবে (ইংরেজি অক্ষর, সংখ্যা, _, ., -)।',
     };
+  }
+
+  return withStudentsLock((state) => {
+    const target = state.students.find((s) => s.id === payload.studentInternalId);
+    if (!target) {
+      return { ok: false, status: 404, error: 'শিক্ষার্থী অ্যাকাউন্ট খুঁজে পাওয়া যায়নি।' };
+    }
+    if (target.passwordHash) {
+      return {
+        ok: false,
+        status: 409,
+        error: 'এই অ্যাকাউন্টে ইতিমধ্যে পাসওয়ার্ড সেট করা আছে। পাসওয়ার্ড দিয়ে লগইন করুন।',
+      };
+    }
+
+    if (requestedUserId) {
+      const taken = state.students.find(
+        (s) => s.id !== target.id && (s.userId || '').toLowerCase() === requestedUserId.toLowerCase()
+      );
+      if (taken) {
+        return {
+          ok: false,
+          status: 409,
+          error: `User ID "${requestedUserId}" ইতিমধ্যে ব্যবহৃত হয়েছে। অন্য একটি দিন।`,
+        };
+      }
+      target.userId = requestedUserId;
+    } else if (!target.userId) {
+      target.userId = String(target.studentId || target.phone || target.id)
+        .toLowerCase()
+        .replace(/[^a-z0-9_.-]/g, '_');
+    }
+
+    consumedSetupTickets.add(payload.tid);
+    target.passwordHash = hashStudentPassword(password);
+    target.otpVerified = true;
+    target.updatedAt = new Date().toISOString();
+    return { ok: true, student: target };
+  });
+}
+
+export function loginStudentWithPassword(params: {
+  identifier: string;
+  password?: string;
+  fullName?: string;
+}):
+  | {
+      ok: true;
+      needsFirstPasswordSetup?: false;
+      needsEmailLoginOtp?: false;
+      student: StudentAccountRecord;
+    }
+  | {
+      ok: true;
+      needsFirstPasswordSetup?: false;
+      needsEmailLoginOtp: true;
+      student: StudentAccountRecord;
+    }
+  | {
+      ok: true;
+      needsFirstPasswordSetup: true;
+      needsEmailLoginOtp?: false;
+      setupTicket: string;
+      student: StudentAccountRecord;
+      suggestedUserId: string;
+    }
+  | {
+      ok: false;
+      status: number;
+      requiresOtp?: boolean;
+      needsAdminNameMatch?: boolean;
+      error: string;
+    } {
+  loadStudentsState();
+  const rawId = String(params.identifier || '').trim();
+  const password = String(params.password || '');
+  const fullNameInput = String(params.fullName || '').trim();
+
+  if (!rawId) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'মোবাইল নম্বর, User ID, Email অথবা Roll লিখুন।',
+    };
+  }
+
+  const rateKey = rawId.toLowerCase();
+  const lockedErr = checkLoginRateLimit(rateKey);
+  if (lockedErr) {
+    return { ok: false, status: 429, error: lockedErr };
   }
 
   let match: StudentAccountRecord | undefined;
@@ -1082,6 +1364,8 @@ export function loginStudentWithPassword(params: {
     match = byUserIdIndex.get(lower);
   } else if (rawId.includes('@') && byEmailIndex.has(lower)) {
     match = byEmailIndex.get(lower);
+  } else if (/^UOP-[A-Z0-9_-]{2,}$/i.test(rawId)) {
+    match = findStudentByRoll(rawId) || undefined;
   } else {
     const cleanPh = normalizeStudentPhone(rawId);
     if (cleanPh && byPhoneIndex.has(cleanPh)) {
@@ -1090,28 +1374,94 @@ export function loginStudentWithPassword(params: {
   }
 
   if (!match) {
+    recordLoginFailure(rateKey);
     return {
       ok: false,
       status: 401,
-      error: 'অ্যাকাউন্ট পাওয়া যায়নি। নতুন হলে প্রথমে Email বা Phone দিয়ে OTP ভেরিফাই করুন।',
+      error: 'এই নম্বর বা আইডিতে কোনো অ্যাকাউন্ট পাওয়া যায়নি। নতুন হলে OTP ভেরিফাই করুন অথবা অ্যাডমিনের সাথে যোগাযোগ করুন।',
     };
   }
 
-  if (!match.otpVerified || !match.passwordHash || !match.userId) {
+  // Case 1: Account has NO password yet (e.g. Admin created ID with Name + Number)
+  if (!match.passwordHash) {
+    if (!fullNameInput) {
+      return {
+        ok: false,
+        status: 403,
+        needsAdminNameMatch: true,
+        error: 'প্রথমবার পাসওয়ার্ড সেট করতে আপনার সঠিক নাম ও মোবাইল নম্বর দিন।',
+      };
+    }
+
+    if (normalizeStudentNameForMatch(fullNameInput) !== normalizeStudentNameForMatch(match.full_name)) {
+      recordLoginFailure(rateKey);
+      return {
+        ok: false,
+        status: 401,
+        needsAdminNameMatch: true,
+        error: 'অ্যাডমিনের তৈরি করা নামের সাথে আপনার নাম মিলছে না। সঠিক নাম ও নম্বর লিখুন।',
+      };
+    }
+
+    clearLoginFailures(rateKey);
+    const setupTicket = signSetupTicket({
+      tid: crypto.randomBytes(12).toString('hex'),
+      purpose: 'admin_first_password',
+      channel: 'phone',
+      identifier: match.phone || match.id,
+      studentInternalId: match.id,
+      fullNameHint: match.full_name,
+      exp: Math.floor(Date.now() / 1000) + 15 * 60,
+    });
+    const suggestedUserId = (
+      match.userId ||
+      String(match.studentId || `uop_${(match.phone || match.id).slice(-6)}`)
+        .toLowerCase()
+        .replace(/[^a-z0-9_.-]/g, '_')
+    ).slice(0, 28);
+
+    return {
+      ok: true,
+      needsFirstPasswordSetup: true,
+      setupTicket,
+      student: match,
+      suggestedUserId,
+    };
+  }
+
+  // Case 2: Account already has a password -> Only Number/Email/User ID + Password needed (no Name required)
+  if (!match.otpVerified) {
     return {
       ok: false,
       status: 403,
       requiresOtp: true,
-      error: 'লগইন করার আগে OTP ভেরিফিকেশন এবং User ID / Password সেটআপ সম্পন্ন করুন।',
+      error: 'লগইন করার আগে অ্যাকাউন্ট ভেরিফিকেশন সম্পন্ন করুন।',
+    };
+  }
+
+  if (!password) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'লগইন করতে আপনার পাসওয়ার্ড লিখুন।',
     };
   }
 
   if (!verifyStudentPasswordHash(password, match.passwordHash)) {
+    recordLoginFailure(rateKey);
     return {
       ok: false,
       status: 401,
-      error: 'সঠিক পাসওয়ার্ড দিন।',
+      error: 'সঠিক পাসওয়ার্ড দিন। পাসওয়ার্ড ভুলে গেলে Email OTP বা অ্যাডমিনের মাধ্যমে পরিবর্তন করুন।',
     };
+  }
+
+  clearLoginFailures(rateKey);
+
+  // If logged in with Email + Password, require Email OTP verification
+  const usedEmailIdentifier = rawId.includes('@');
+  if (usedEmailIdentifier && isRealStudentEmail(match.email)) {
+    return { ok: true, needsEmailLoginOtp: true, student: match };
   }
 
   return { ok: true, student: match };
@@ -1339,55 +1689,84 @@ export async function wipeAllStudentAccounts(): Promise<void> {
   });
 }
 
-export function signStudentSessionToken(student: StudentAccountRecord): {
+export async function issueStudentSessionToken(studentInternalId: string): Promise<{
   token: string;
   session: VerifiedStudentSession;
-} {
-  const session: VerifiedStudentSession = {
-    jti: crypto.randomBytes(12).toString('hex'),
-    sub: student.id,
-    studentId: student.studentId,
-    exp: Math.floor(Date.now() / 1000) + 7 * 24 * 3600,
-  };
-  const encoded = Buffer.from(JSON.stringify(session), 'utf8').toString('base64url');
-  const sig = crypto
-    .createHmac('sha256', getStudentSecret())
-    .update(`st_sess:${encoded}`)
-    .digest('base64url');
-  return { token: `${encoded}.${sig}`, session };
+  student: StudentAccountRecord;
+} | null> {
+  return withStudentsLock((state) => {
+    const target = state.students.find((s) => s.id === studentInternalId);
+    if (!target) return null;
+
+    const jti = crypto.randomBytes(12).toString('hex');
+    target.activeSessionJti = jti;
+    target.updatedAt = new Date().toISOString();
+
+    const session: VerifiedStudentSession = {
+      jti,
+      sub: target.id,
+      studentId: target.studentId,
+      exp: Math.floor(Date.now() / 1000) + 7 * 24 * 3600,
+    };
+    const encoded = Buffer.from(JSON.stringify(session), 'utf8').toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', getStudentSecret())
+      .update(`st_sess:${encoded}`)
+      .digest('base64url');
+    return { token: `${encoded}.${sig}`, session, student: target };
+  });
 }
 
-export function verifyStudentSessionToken(
+export function inspectStudentSessionToken(
   token: string | undefined | null
-): VerifiedStudentSession | null {
-  if (!token || typeof token !== 'string') return null;
+):
+  | { valid: true; session: VerifiedStudentSession }
+  | { valid: false; reason: 'INVALID' | 'EXPIRED' | 'REVOKED' | 'REPLACED' } {
+  if (!token || typeof token !== 'string') return { valid: false, reason: 'INVALID' };
   const parts = token.trim().split('.');
-  if (parts.length !== 2) return null;
+  if (parts.length !== 2) return { valid: false, reason: 'INVALID' };
   const [encoded, sig] = parts;
-  if (!encoded || !sig) return null;
+  if (!encoded || !sig) return { valid: false, reason: 'INVALID' };
 
   const expectedSig = crypto
     .createHmac('sha256', getStudentSecret())
     .update(`st_sess:${encoded}`)
     .digest('base64url');
-  if (!timingSafeEqualStr(sig, expectedSig)) return null;
+  if (!timingSafeEqualStr(sig, expectedSig)) return { valid: false, reason: 'INVALID' };
 
   try {
     const parsed = JSON.parse(
       Buffer.from(encoded, 'base64url').toString('utf8')
     ) as VerifiedStudentSession;
-    if (!parsed.exp || Date.now() / 1000 > parsed.exp) return null;
-    if (revokedStudentJtis.has(parsed.jti)) return null;
-    if (!findStudentById(parsed.sub)) return null;
-    return parsed;
+    if (!parsed.exp || Date.now() / 1000 > parsed.exp) {
+      return { valid: false, reason: 'EXPIRED' };
+    }
+    if (revokedStudentJtis.has(parsed.jti)) {
+      return { valid: false, reason: 'REVOKED' };
+    }
+    const student = findStudentById(parsed.sub);
+    if (!student) {
+      return { valid: false, reason: 'INVALID' };
+    }
+    if (student.activeSessionJti && parsed.jti !== student.activeSessionJti) {
+      return { valid: false, reason: 'REPLACED' };
+    }
+    return { valid: true, session: parsed };
   } catch {
-    return null;
+    return { valid: false, reason: 'INVALID' };
   }
 }
 
+export function verifyStudentSessionToken(
+  token: string | undefined | null
+): VerifiedStudentSession | null {
+  const inspected = inspectStudentSessionToken(token);
+  return inspected.valid ? inspected.session : null;
+}
+
 export function revokeStudentSessionToken(token: string | undefined | null): void {
-  const verified = verifyStudentSessionToken(token);
-  if (verified) {
-    revokedStudentJtis.add(verified.jti);
+  const inspected = inspectStudentSessionToken(token);
+  if (inspected.valid) {
+    revokedStudentJtis.add(inspected.session.jti);
   }
 }

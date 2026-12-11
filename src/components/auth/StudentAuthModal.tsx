@@ -29,7 +29,7 @@ type ForgotStep = 'TARGET' | 'VERIFY' | 'NEW_PASS';
 
 export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalProps) {
   const { setStudentAuthenticated } = useAuth();
-  const [modalMode, setModalMode] = useState<ModalMode>('otp');
+  const [modalMode, setModalMode] = useState<ModalMode>('password');
   const [channel, setChannel] = useState<'email' | 'phone'>('phone');
   const [otpStep, setOtpStep] = useState<OtpStep>('TARGET');
   const [forgotStep, setForgotStep] = useState<ForgotStep>('TARGET');
@@ -52,16 +52,30 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
   const [setupConfirmPassword, setSetupConfirmPassword] = useState('');
   const [showSetupPass, setShowSetupPass] = useState(false);
 
-  // Forgot Password Reset
+  // Forgot Password Reset (Email OTP mandatory)
   const [resetTicket, setResetTicket] = useState('');
   const [resetPassword, setResetPassword] = useState('');
   const [resetConfirmPassword, setResetConfirmPassword] = useState('');
   const [showResetPass, setShowResetPass] = useState(false);
 
-  // Next-time Password Login
+  // Number/Email + Password Login & First-Time Setup for Admin-Created IDs
+  const [loginFullName, setLoginFullName] = useState('');
   const [loginIdentifier, setLoginIdentifier] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPass, setShowLoginPass] = useState(false);
+  const [needsAdminNamePrompt, setNeedsAdminNamePrompt] = useState(false);
+
+  const [firstPasswordStep, setFirstPasswordStep] = useState(false);
+  const [firstPassTicket, setFirstPassTicket] = useState('');
+  const [firstPassStudentInfo, setFirstPassStudentInfo] = useState<{
+    fullName: string;
+    mobile: string;
+    studentId: string;
+  } | null>(null);
+  const [firstPassUserId, setFirstPassUserId] = useState('');
+  const [firstPass, setFirstPass] = useState('');
+  const [firstPassConfirm, setFirstPassConfirm] = useState('');
+  const [showFirstPass, setShowFirstPass] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'error' | 'info' | 'success'; message: string } | null>(
@@ -77,6 +91,13 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
   const resetModalState = () => {
     setOtpStep('TARGET');
     setForgotStep('TARGET');
+    setFirstPasswordStep(false);
+    setNeedsAdminNamePrompt(false);
+    setFirstPassTicket('');
+    setFirstPassStudentInfo(null);
+    setFirstPassUserId('');
+    setFirstPass('');
+    setFirstPassConfirm('');
     setChallengeId('');
     setFromTarget('');
     setOtpCode('');
@@ -247,6 +268,14 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
   const handlePasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+    if (!loginIdentifier.trim()) {
+      setFeedback({
+        type: 'error',
+        message: 'আপনার মোবাইল নম্বর, ইউজার আইডি অথবা রোল লিখুন।',
+      });
+      return;
+    }
+
     setLoading(true);
     try {
       const res = await fetch('/api/student/auth/login-password', {
@@ -254,6 +283,7 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
         body: JSON.stringify({
+          fullName: loginFullName.trim() || undefined,
           identifier: loginIdentifier.trim(),
           password: loginPassword,
         }),
@@ -263,7 +293,53 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
         if (data.requiresOtp) {
           setModalMode('otp');
         }
+        if (data.needsAdminNameMatch) {
+          setNeedsAdminNamePrompt(true);
+        }
         setFeedback({ type: 'error', message: data.error || 'লগইন তথ্য সঠিক নয়।' });
+        return;
+      }
+
+      if (data.needsFirstPasswordSetup && data.setupTicket) {
+        setNeedsAdminNamePrompt(false);
+        setFirstPassTicket(data.setupTicket);
+        setFirstPassStudentInfo(
+          data.student || {
+            fullName: loginFullName.trim() || 'Student',
+            mobile: loginIdentifier.trim(),
+            studentId: '',
+          }
+        );
+        setFirstPassUserId(data.suggestedUserId || '');
+        setFirstPass('');
+        setFirstPassConfirm('');
+        setFirstPasswordStep(true);
+        setFeedback({
+          type: 'info',
+          message:
+            data.message ||
+            'আপনার নাম ও মোবাইল নম্বর মিলেছে! এখন আপনার নিজের পাসওয়ার্ড সেট করুন।',
+        });
+        return;
+      }
+
+      if (data.needsEmailLoginOtp && data.challengeId) {
+        setNeedsAdminNamePrompt(false);
+        setChannel('email');
+        setIdentifier(data.email || loginIdentifier.trim());
+        setChallengeId(data.challengeId);
+        setMaskedTarget(data.maskedTarget || data.email || loginIdentifier.trim());
+        setFromTarget(data.fromTarget || '');
+        setDeliveredVia(data.deliveredVia || 'PREVIEW_FALLBACK');
+        setPreviewCode(data.previewCode || null);
+        setOtpCode('');
+        setCooldown(15);
+        setModalMode('otp');
+        setOtpStep('VERIFY');
+        setFeedback({
+          type: 'info',
+          message: `${data.maskedTarget || data.email} ইমেইলে লগইন যাচাইয়ের জন্য ৬-সংখ্যার OTP পাঠানো হয়েছে।`,
+        });
         return;
       }
 
@@ -279,6 +355,57 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
     }
   };
 
+  const handleCompleteFirstPasswordSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+
+    if (firstPass.length < 6) {
+      setFeedback({ type: 'error', message: 'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।' });
+      return;
+    }
+    if (firstPass !== firstPassConfirm) {
+      setFeedback({ type: 'error', message: 'পাসওয়ার্ড দুটি মিলছে না।' });
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await fetch('/api/student/auth/complete-first-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          setupTicket: firstPassTicket,
+          password: firstPass,
+          userId: firstPassUserId.trim() || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.passwordSet) {
+        setFeedback({ type: 'error', message: data.error || 'পাসওয়ার্ড সেট করা যায়নি।' });
+        return;
+      }
+
+      setFirstPasswordStep(false);
+      setFirstPassTicket('');
+      setNeedsAdminNamePrompt(false);
+      setLoginFullName('');
+      setLoginPassword('');
+      setFirstPass('');
+      setFirstPassConfirm('');
+      setFeedback({
+        type: 'success',
+        message:
+          data.message ||
+          'পাসওয়ার্ড সফলভাবে সেট হয়েছে! এখন থেকে নাম ছাড়াই শুধু মোবাইল নম্বর/ইমেইল এবং নতুন পাসওয়ার্ড দিয়ে লগইন করুন।',
+      });
+    } catch {
+      setFeedback({ type: 'error', message: 'পাসওয়ার্ড সেট করতে নেটওয়ার্ক সমস্যা হয়েছে।' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleSendForgotOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setFeedback(null);
@@ -286,10 +413,7 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
     if (!target) {
       setFeedback({
         type: 'error',
-        message:
-          channel === 'email'
-            ? 'পাসওয়ার্ড রিসেট করতে নিবন্ধিত ইমেইল লিখুন।'
-            : 'পাসওয়ার্ড রিসেট করতে নিবন্ধিত মোবাইল নম্বর লিখুন।',
+        message: 'পাসওয়ার্ড রিসেট করতে নিবন্ধিত ইমেইল ঠিকানা লিখুন (ইমেইল বাধ্যতামূলক)।',
       });
       return;
     }
@@ -300,7 +424,7 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          channel,
+          channel: 'email',
           identifier: target,
           purpose: 'reset',
         }),
@@ -311,6 +435,7 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
         return;
       }
 
+      setChannel('email');
       setChallengeId(data.challengeId);
       setMaskedTarget(data.maskedTarget || target);
       setFromTarget(data.fromTarget || '');
@@ -321,7 +446,7 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
       setForgotStep('VERIFY');
       setFeedback({
         type: 'info',
-        message: `${data.maskedTarget || target} নম্বরে/ইমেইলে পাসওয়ার্ড রিসেট OTP পাঠানো হয়েছে।`,
+        message: `${data.maskedTarget || target} ইমেইলে পাসওয়ার্ড রিসেট OTP পাঠানো হয়েছে।`,
       });
     } catch {
       setFeedback({ type: 'error', message: 'সার্ভারের সাথে সংযোগ ব্যর্থ হয়েছে।' });
@@ -440,6 +565,8 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
               <h2 className="text-2xl sm:text-3xl font-black text-white uppercase italic tracking-tight leading-none mb-2">
                 {modalMode === 'forgot'
                   ? 'Reset Password'
+                  : firstPasswordStep
+                  ? 'Set Your Password'
                   : otpStep === 'SETUP'
                   ? 'Set User ID & Password'
                   : modalMode === 'otp'
@@ -448,17 +575,35 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
               </h2>
               <p className="text-blue-100/80 text-[11px] font-bold tracking-wide">
                 {modalMode === 'forgot'
-                  ? 'নিবন্ধিত ইমেইল বা ফোন নম্বরে OTP যাচাই করে নতুন পাসওয়ার্ড দিন'
+                  ? 'নিবন্ধিত ইমেইলে OTP যাচাই করে নতুন পাসওয়ার্ড দিন (ইমেইল বাধ্যতামূলক)'
+                  : firstPasswordStep
+                  ? 'আপনার আইডির জন্য নিজের পাসওয়ার্ড সেট করুন, তারপর লগইন করুন'
                   : otpStep === 'SETUP'
                   ? 'ভবিষ্যতে দ্রুত লগইনের জন্য User ID ও Password সেট করুন'
+                  : modalMode === 'password'
+                  ? 'মোবাইল নম্বর / ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন (ইমেইল দিলে OTP যাবে)'
                   : 'Email অথবা Phone Number + OTP ভেরিফিকেশনের মাধ্যমে প্রবেশ করুন'}
               </p>
             </div>
 
             <div className="p-7 sm:p-8 space-y-5">
-              {/* Primary Auth Mode Switch (OTP Verification vs Password Login) */}
-              {otpStep !== 'SETUP' && modalMode !== 'forgot' && (
+              {/* Primary Auth Mode Switch (Password Login vs OTP Verification) */}
+              {otpStep !== 'SETUP' && modalMode !== 'forgot' && !firstPasswordStep && (
                 <div className="grid grid-cols-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-2xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalMode('password');
+                      setFeedback(null);
+                    }}
+                    className={`py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all ${
+                      modalMode === 'password'
+                        ? 'bg-white dark:bg-slate-900 shadow-sm text-blue-600 dark:text-blue-400'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    Password Login
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -472,20 +617,6 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
                     }`}
                   >
                     Email / Phone OTP
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setModalMode('password');
-                      setFeedback(null);
-                    }}
-                    className={`py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all ${
-                      modalMode === 'password'
-                        ? 'bg-white dark:bg-slate-900 shadow-sm text-blue-600 dark:text-blue-400'
-                        : 'text-slate-500 dark:text-slate-400'
-                    }`}
-                  >
-                    User ID / Password
                   </button>
                 </div>
               )}
@@ -790,51 +921,28 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
               ) : modalMode === 'forgot' ? (
                 forgotStep === 'TARGET' ? (
                   <form onSubmit={handleSendForgotOtp} className="space-y-4">
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setChannel('phone');
-                          setIdentifier('');
-                          setFeedback(null);
-                        }}
-                        className={`flex items-center justify-center gap-2 py-2.5 rounded-xl border text-xs font-extrabold transition-all ${
-                          channel === 'phone'
-                            ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-500 text-blue-700 dark:text-blue-300'
-                            : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        <Phone size={14} /> Phone
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setChannel('email');
-                          setIdentifier('');
-                          setFeedback(null);
-                        }}
-                        className={`flex items-center justify-center gap-2 py-2.5 rounded-xl border text-xs font-extrabold transition-all ${
-                          channel === 'email'
-                            ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-500 text-blue-700 dark:text-blue-300'
-                            : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        <Mail size={14} /> Email
-                      </button>
+                    <div className="p-3.5 rounded-2xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-[11px] font-bold text-blue-800 dark:text-blue-200 leading-relaxed">
+                      পাসওয়ার্ড পরিবর্তন বা রিসেট করতে নিবন্ধিত <span className="font-black">Email OTP</span> বাধ্যতামূলক। আপনার অ্যাকাউন্টে ইমেইল না থাকলে অ্যাডমিনের সাথে যোগাযোগ করুন — অ্যাডমিন OTP ছাড়াই পাসওয়ার্ড পরিবর্তন করে দিতে পারবেন।
                     </div>
 
                     <div className="space-y-1.5">
                       <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 px-1">
-                        {channel === 'phone' ? 'Registered Phone Number' : 'Registered Email Address'}
+                        Registered Email Address (বাধ্যতামূলক)
                       </label>
-                      <input
-                        type={channel === 'email' ? 'email' : 'tel'}
-                        required
-                        value={identifier}
-                        onChange={(e) => setIdentifier(e.target.value)}
-                        placeholder={channel === 'phone' ? '017XXXXXXXX' : 'name@example.com'}
-                        className="w-full px-4 py-3.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl outline-none font-bold text-sm text-slate-900 dark:text-slate-100 focus:border-blue-600"
-                      />
+                      <div className="relative">
+                        <Mail
+                          className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+                          size={16}
+                        />
+                        <input
+                          type="email"
+                          required
+                          value={identifier}
+                          onChange={(e) => setIdentifier(e.target.value)}
+                          placeholder="name@example.com"
+                          className="w-full pl-11 pr-4 py-3.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl outline-none font-bold text-sm text-slate-900 dark:text-slate-100 focus:border-blue-600"
+                        />
+                      </div>
                     </div>
 
                     <button
@@ -842,7 +950,7 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
                       disabled={loading}
                       className="w-full bg-slate-900 dark:bg-blue-600 hover:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-60 text-white py-4 rounded-2xl font-black uppercase tracking-widest text-xs flex items-center justify-center gap-2 transition-all"
                     >
-                      {loading ? <Loader2 className="animate-spin" size={18} /> : <span>Send Reset OTP</span>}
+                      {loading ? <Loader2 className="animate-spin" size={18} /> : <span>Send Email OTP</span>}
                     </button>
 
                     <button
@@ -995,14 +1103,115 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
                     </button>
                   </form>
                 )
+              ) : firstPasswordStep ? (
+                <form onSubmit={handleCompleteFirstPasswordSetup} className="space-y-4">
+                  <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 space-y-1">
+                    <p className="text-[11px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                      Student Record Matched
+                    </p>
+                    <p className="text-sm font-black text-slate-900 dark:text-white">
+                      {firstPassStudentInfo?.fullName}{' '}
+                      {firstPassStudentInfo?.studentId && (
+                        <span className="text-xs font-mono text-blue-600 dark:text-blue-400">
+                          ({firstPassStudentInfo.studentId})
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-xs font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+                      Mobile: {firstPassStudentInfo?.mobile}
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 px-1">
+                      Set Your Password (কমপক্ষে ৬ অক্ষর) *
+                    </label>
+                    <div className="relative">
+                      <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+                      <input
+                        type={showFirstPass ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoFocus
+                        value={firstPass}
+                        onChange={(e) => setFirstPass(e.target.value)}
+                        placeholder="কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন"
+                        className="w-full pl-11 pr-11 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl outline-none font-bold text-sm text-slate-900 dark:text-slate-100 focus:border-blue-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowFirstPass((v) => !v)}
+                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      >
+                        {showFirstPass ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 px-1">
+                      Confirm Password *
+                    </label>
+                    <input
+                      type={showFirstPass ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      value={firstPassConfirm}
+                      onChange={(e) => setFirstPassConfirm(e.target.value)}
+                      placeholder="পুনরায় পাসওয়ার্ড লিখুন"
+                      className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl outline-none font-bold text-sm text-slate-900 dark:text-slate-100 focus:border-blue-600"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 px-1">
+                      User ID (ঐচ্ছিক)
+                    </label>
+                    <input
+                      type="text"
+                      value={firstPassUserId}
+                      onChange={(e) =>
+                        setFirstPassUserId(e.target.value.replace(/[^a-zA-Z0-9_.-]/g, ''))
+                      }
+                      placeholder="e.g. rahim_uop"
+                      className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl outline-none font-mono font-bold text-sm text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white py-4 rounded-2xl font-black uppercase tracking-widest text-xs flex items-center justify-center gap-2 transition-all"
+                  >
+                    {loading ? (
+                      <Loader2 className="animate-spin" size={18} />
+                    ) : (
+                      <>
+                        <KeyRound size={16} />
+                        <span>Save Password &amp; Proceed to Login</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFirstPasswordStep(false);
+                      setFeedback(null);
+                    }}
+                    className="w-full text-center text-xs font-bold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  >
+                    &larr; লগইন স্ক্রিনে ফিরে যান
+                  </button>
+                </form>
               ) : (
                 <form onSubmit={handlePasswordLogin} className="space-y-4">
                   <div className="space-y-1.5">
                     <label className="text-[10px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400 px-1">
-                      User ID, Email, or Phone Number
+                      Mobile Number / Email / User ID / Roll *
                     </label>
                     <div className="relative">
-                      <UserIcon
+                      <Phone
                         className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
                         size={16}
                       />
@@ -1011,7 +1220,7 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
                         required
                         value={loginIdentifier}
                         onChange={(e) => setLoginIdentifier(e.target.value)}
-                        placeholder="user_id / email / 017XXXXXXXX"
+                        placeholder="017XXXXXXXX / email@example.com / UOP-10001"
                         className="w-full pl-11 pr-4 py-3.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl outline-none font-bold text-sm text-slate-900 dark:text-slate-100 focus:border-blue-600"
                       />
                     </div>
@@ -1026,6 +1235,8 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
                         type="button"
                         onClick={() => {
                           setModalMode('forgot');
+                          setChannel('email');
+                          setIdentifier('');
                           setForgotStep('TARGET');
                           setOtpCode('');
                           setPreviewCode(null);
@@ -1033,7 +1244,7 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
                         }}
                         className="text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline"
                       >
-                        পাসওয়ার্ড ভুলে গেছেন? (Forgot Password)
+                        পাসওয়ার্ড ভুলে গেছেন?
                       </button>
                     </div>
                     <div className="relative">
@@ -1043,10 +1254,9 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
                       />
                       <input
                         type={showLoginPass ? 'text' : 'password'}
-                        required
                         value={loginPassword}
                         onChange={(e) => setLoginPassword(e.target.value)}
-                        placeholder="••••••••"
+                        placeholder="পাসওয়ার্ড দিন (প্রথমবার Admin আইডি হলে ফাঁকা রাখুন)"
                         className="w-full pl-11 pr-11 py-3.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl outline-none font-bold text-sm text-slate-900 dark:text-slate-100 focus:border-blue-600"
                       />
                       <button
@@ -1059,6 +1269,39 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
                     </div>
                   </div>
 
+                  <div className="space-y-1.5">
+                    <label
+                      className={`text-[10px] font-black uppercase tracking-widest px-1 flex items-center justify-between ${
+                        needsAdminNamePrompt
+                          ? 'text-blue-600 dark:text-blue-400'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      <span>Student Name (প্রথমবার Admin আইডিতে পাসওয়ার্ড সেটের জন্য)</span>
+                      <span className="text-[9px] font-bold normal-case opacity-80">
+                        {needsAdminNamePrompt ? 'আবশ্যিক' : 'পরে লাগবে না'}
+                      </span>
+                    </label>
+                    <div className="relative">
+                      <UserIcon
+                        className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+                        size={16}
+                      />
+                      <input
+                        type="text"
+                        autoFocus={needsAdminNamePrompt}
+                        value={loginFullName}
+                        onChange={(e) => setLoginFullName(e.target.value)}
+                        placeholder="শুধুমাত্র প্রথমবার পাসওয়ার্ড সেট না থাকলে পূর্ণ নাম লিখুন"
+                        className={`w-full pl-11 pr-4 py-3 bg-slate-50 dark:bg-slate-800 border rounded-2xl outline-none font-bold text-sm text-slate-900 dark:text-slate-100 focus:border-blue-600 ${
+                          needsAdminNamePrompt
+                            ? 'border-blue-500 ring-2 ring-blue-500/20'
+                            : 'border-slate-200 dark:border-slate-700'
+                        }`}
+                      />
+                    </div>
+                  </div>
+
                   <button
                     type="submit"
                     disabled={loading}
@@ -1068,14 +1311,14 @@ export default function StudentAuthModal({ isOpen, onClose }: StudentAuthModalPr
                       <Loader2 className="animate-spin" size={18} />
                     ) : (
                       <>
-                        <span>Login Now</span>
+                        <span>Login / Verify ID</span>
                         <ArrowRight size={16} />
                       </>
                     )}
                   </button>
 
-                  <p className="text-[11px] text-center text-slate-500 dark:text-slate-400">
-                    পাসওয়ার্ড সেট করা না থাকলে প্রথমে{' '}
+                  <p className="text-[11px] text-center text-slate-500 dark:text-slate-400 leading-relaxed">
+                    পাসওয়ার্ড সেট করা থাকলে নাম ছাড়াই শুধু মোবাইল নম্বর বা ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন (ইমেইল দিলে ইমেইলে OTP যাবে)। অথবা{' '}
                     <button
                       type="button"
                       onClick={() => {

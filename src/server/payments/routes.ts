@@ -464,9 +464,11 @@ export function createPaymentsRouter() {
           courseSlug: String(courseId),
           courseTitle: resolvedTitle,
           amount: resolvedAmount,
-          gateway: 'AUTO',
+          gateway: isAdminManual ? 'OFFLINE' : 'AUTO',
           status: 'SUCCESS',
-          gatewayTransactionId: `FREE_${orderId}`,
+          gatewayTransactionId: isAdminManual
+            ? `OFFLINE_${orderId.replace(/^man_/, '').toUpperCase()}`
+            : `FREE_${orderId}`,
           bkashPaymentId: null,
           sslTranId: null,
           promoCodeDiscount: 0,
@@ -654,6 +656,186 @@ export function createPaymentsRouter() {
     } catch (err) {
       console.error('[Admin Group Verifications Error]', err);
       return res.status(500).json({ error: 'Failed to load group verifications' });
+    }
+  });
+
+  // 4a-2b. Admin: List all active server enrollments (for cross-device Admin Student Management & Invoices)
+  router.get('/admin/enrollments', requireFullAdminAuth, async (_req: Request, res: Response) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store, private');
+      const all = listAllEnrollments();
+      await ensureJoinCodesForEnrollments(all);
+      const refreshed = listAllEnrollments().filter((e) => e.status === 'ACTIVE');
+      const orders = listAllOrders();
+
+      const enrollments = refreshed.map((enr) => enrichEnrollmentRecord(enr, orders));
+      return res.json({ enrollments });
+    } catch (err) {
+      console.error('[Admin Enrollments Error]', err);
+      return res.status(500).json({ error: 'Failed to load enrollments' });
+    }
+  });
+
+  // 4a-2c. Admin: Offline Manual Course Enrollment + Automatic Identical Invoice Generation
+  router.post('/admin/manual-enroll', requireFullAdminAuth, async (req: Request, res: Response) => {
+    try {
+      const cleanUserId = String(req.body?.userId || '').trim();
+      const cleanCourseId = String(req.body?.courseId || '').trim();
+      const fallbackTitle =
+        typeof req.body?.courseTitle === 'string' ? req.body.courseTitle.trim() : undefined;
+      const receiptNote =
+        typeof req.body?.offlineReceiptNo === 'string'
+          ? req.body.offlineReceiptNo.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32)
+          : '';
+      const rawPaidAmount = req.body?.paidAmountBdt;
+
+      if (!cleanUserId || !cleanCourseId) {
+        return res.status(400).json({ error: 'শিক্ষার্থী এবং কোর্স নির্বাচন করুন।' });
+      }
+
+      const student = findStudentById(cleanUserId);
+      if (!student) {
+        return res.status(404).json({ error: 'শিক্ষার্থীর অ্যাকাউন্ট পাওয়া যায়নি।' });
+      }
+
+      const numericPaidInput =
+        rawPaidAmount !== undefined && rawPaidAmount !== null && String(rawPaidAmount).trim() !== ''
+          ? Math.max(0, Math.round(Number(rawPaidAmount) || 0))
+          : undefined;
+
+      const course = getCourseFromCatalog(cleanCourseId, fallbackTitle, numericPaidInput);
+      if (!course && !fallbackTitle) {
+        return res.status(404).json({ error: 'কোর্সটি ক্যাটালগে পাওয়া যায়নি।' });
+      }
+
+      const resolvedTitle = course?.title || fallbackTitle || cleanCourseId;
+      const resolvedAmount =
+        numericPaidInput !== undefined ? numericPaidInput : course?.priceBdt ?? 0;
+
+      const existing = getEnrollmentByUserAndCourse(student.id, cleanCourseId);
+      if (existing && existing.status === 'ACTIVE') {
+        const notExpired =
+          !existing.expiresAt || new Date() < new Date(existing.expiresAt);
+        if (notExpired) {
+          return res.status(409).json({
+            error: 'এই শিক্ষার্থী ইতিমধ্যেই নির্বাচিত কোর্সে এনরোল করা আছেন।',
+          });
+        }
+      }
+
+      const nowDate = new Date();
+      const now = nowDate.toISOString();
+      const expiresAt = computeCourseExpiryDate(course, nowDate);
+
+      const outcome = await runAtomicTransaction((state) => {
+        const orderId = generateId('off');
+        const trxId = receiptNote
+          ? `OFFLINE_${receiptNote.toUpperCase()}`
+          : `OFFLINE_${orderId.replace(/^off_/, '').toUpperCase()}`;
+
+        const order: PaymentOrder = {
+          id: orderId,
+          userId: student.id,
+          courseId: cleanCourseId,
+          courseSlug: course?.slug || cleanCourseId,
+          courseTitle: resolvedTitle,
+          amount: resolvedAmount,
+          gateway: 'OFFLINE',
+          status: 'SUCCESS',
+          gatewayTransactionId: trxId,
+          bkashPaymentId: null,
+          sslTranId: null,
+          promoCodeDiscount: 0,
+          metadata: {
+            mode: 'ADMIN_OFFLINE_ADMISSION',
+            offlineAdmission: true,
+            enrolledByAdmin: true,
+            offlineReceiptNo: receiptNote || null,
+            studentName: student.full_name,
+            studentRoll: student.studentId,
+            studentPhone: student.phone,
+          },
+          createdAt: now,
+          updatedAt: now,
+        };
+        state.paymentOrders.push(order);
+
+        const targetEnr = state.enrollments.find(
+          (e) => e.userId === student.id && e.courseId === cleanCourseId
+        );
+        let enrollment: Enrollment;
+        if (targetEnr) {
+          targetEnr.status = 'ACTIVE';
+          targetEnr.orderId = order.id;
+          targetEnr.enrolledAt = now;
+          targetEnr.expiresAt = expiresAt;
+          targetEnr.revokedAt = null;
+          targetEnr.revocationReason = null;
+          targetEnr.accessTokenVersion = (targetEnr.accessTokenVersion || 1) + 1;
+          targetEnr.groupJoinCode = targetEnr.groupJoinCode || generateGroupJoinCode();
+          targetEnr.groupVerificationStatus = targetEnr.groupVerificationStatus || 'PENDING';
+          enrollment = targetEnr;
+        } else {
+          enrollment = {
+            id: generateId('enr'),
+            userId: student.id,
+            courseId: cleanCourseId,
+            orderId: order.id,
+            enrolledAt: now,
+            expiresAt,
+            revokedAt: null,
+            revocationReason: null,
+            accessTokenVersion: 1,
+            status: 'ACTIVE',
+            groupJoinCode: generateGroupJoinCode(),
+            groupVerificationStatus: 'PENDING',
+          };
+          state.enrollments.push(enrollment);
+        }
+
+        state.auditLogs.push({
+          id: generateId('aud'),
+          orderId: order.id,
+          userId: student.id,
+          event: 'ADMIN_OFFLINE_ENROLLMENT',
+          details: {
+            courseId: cleanCourseId,
+            courseTitle: resolvedTitle,
+            amount: resolvedAmount,
+            trxId,
+            groupJoinCode: enrollment.groupJoinCode,
+            studentRoll: student.studentId,
+          },
+          createdAt: now,
+        });
+
+        broadcastNotification({
+          type: 'ANNOUNCEMENT',
+          title: `অফলাইন ভর্তি ও ইনভয়েস সম্পন্ন: ${resolvedTitle}`,
+          message: `অ্যাডমিন আপনার স্টুডেন্ট আইডি (${student.studentId})-তে ${resolvedTitle} কোর্সটি যোগ করেছেন। আপনার ইনভয়েস ও গ্রুপ OTP (${enrollment.groupJoinCode}) প্রোফাইলে যুক্ত হয়েছে।`,
+          courseId: cleanCourseId,
+          courseTitle: resolvedTitle,
+          targetUserId: student.id,
+          link: `/course/${encodeURIComponent(cleanCourseId)}`,
+          dedupeKey: `offline-enroll:${enrollment.id}:${order.id}`,
+        });
+
+        return { order, enrollment };
+      });
+
+      await flushCloudSyncNow();
+
+      res.setHeader('Cache-Control', 'no-store, private');
+      return res.status(201).json({
+        enrolled: true,
+        order: outcome.order,
+        enrollment: enrichEnrollmentRecord(outcome.enrollment, [outcome.order]),
+      });
+    } catch (err: any) {
+      console.error('[Admin Manual Enroll Error]', err);
+      return res.status(500).json({
+        error: err?.message || 'অফলাইন কোর্স এনরোল করা যায়নি।',
+      });
     }
   });
 
