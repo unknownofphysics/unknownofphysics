@@ -32,11 +32,15 @@ interface OrderStatusResponse {
     gatewayTransactionId: string | null;
     promoCodeDiscount: number;
     createdAt: string;
+    metadata?: {
+      enrolledByAdminEmail?: string;
+    };
   };
   enrollment: {
     id: string;
     status: 'ACTIVE' | 'EXPIRED' | 'REVOKED';
     enrolledAt: string;
+    enrolledByAdminEmail?: string;
     groupJoinCode?: string | null;
     groupVerificationStatus?: GroupVerificationStatus;
     groupMemberHandle?: string | null;
@@ -360,6 +364,10 @@ export default function PaymentSuccessPage() {
                     date={String(data.order.createdAt).split('T')[0]}
                     transactionId={data.order.gatewayTransactionId || data.order.id}
                     gateway={data.order.gateway}
+                    enrolledByAdminEmail={
+                      data.enrollment?.enrolledByAdminEmail ||
+                      data.order.metadata?.enrolledByAdminEmail
+                    }
                     fbGroupUrl={data.enrollment?.fbGroupUrl}
                     telegramGroupUrl={data.enrollment?.telegramGroupUrl}
                     groupJoinCode={data.enrollment?.groupJoinCode}

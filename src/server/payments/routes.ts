@@ -237,6 +237,14 @@ export function createPaymentsRouter() {
       (enr.orderId ? getOrderById(enr.orderId) : null) ||
       ordersPool?.find((o) => o.id === enr.orderId || (o.userId === enr.userId && o.courseId === enr.courseId && o.status === 'SUCCESS')) ||
       null;
+    const enrolledByAdminEmail =
+      typeof matchedOrder?.metadata?.enrolledByAdminEmail === 'string'
+        ? matchedOrder.metadata.enrolledByAdminEmail
+        : '';
+    const enrolledByAdminName =
+      typeof matchedOrder?.metadata?.enrolledByAdminName === 'string'
+        ? matchedOrder.metadata.enrolledByAdminName
+        : '';
     return {
       ...enr,
       groupJoinCode: enr.groupJoinCode || '',
@@ -247,6 +255,8 @@ export function createPaymentsRouter() {
       amountPaidBdt: matchedOrder?.amount ?? course?.priceBdt ?? 0,
       gateway: matchedOrder?.gateway || 'AUTO',
       transactionId: matchedOrder?.gatewayTransactionId || matchedOrder?.id || enr.orderId || enr.id,
+      enrolledByAdminEmail,
+      enrolledByAdminName,
     };
   }
 
@@ -421,10 +431,11 @@ export function createPaymentsRouter() {
       }
 
       const isAdminManual = mode === 'ADMIN_MANUAL';
+      let verifiedAdminSession: ReturnType<typeof verifyAdminSessionToken> = null;
       if (isAdminManual) {
         const token = extractAdminToken(req);
-        const adminSession = verifyAdminSessionToken(token);
-        if (!adminSession || adminSession.role !== 'FULL_ADMIN') {
+        verifiedAdminSession = verifyAdminSessionToken(token);
+        if (!verifiedAdminSession || verifiedAdminSession.role !== 'FULL_ADMIN') {
           return res.status(403).json({ error: 'Unauthorized: Valid Full Admin session required' });
         }
       }
@@ -437,7 +448,7 @@ export function createPaymentsRouter() {
 
       if (!isAdminManual && !course) {
         return res.status(404).json({
-          error: 'কোর্সটি সার্ভারে পাওয়া যায়নি। পেমেন্ট ছাড়া এনরোল করা যাবে না।',
+          error: 'কোর্সটি সার্ভারে পাওয়া যায়নি। পেমেন্ট ছাড়া এনরোল করা যায়নি।',
         });
       }
 
@@ -453,6 +464,9 @@ export function createPaymentsRouter() {
       const expiresAt = computeCourseExpiryDate(course, nowDate);
       const resolvedTitle = course?.title || String(courseTitle || 'Course');
       const resolvedAmount = authoritativePrice;
+      const manualAdminEmail = verifiedAdminSession?.email || '';
+      const manualAdminName =
+        verifiedAdminSession?.name || verifiedAdminSession?.username || '';
 
       const result = await runAtomicTransaction((state) => {
         const orderId = generateId(mode === 'ADMIN_MANUAL' ? 'man' : 'free');
@@ -475,6 +489,13 @@ export function createPaymentsRouter() {
           metadata: {
             mode: mode || 'FREE',
             autoApproved: true,
+            ...(isAdminManual
+              ? {
+                  enrolledByAdmin: true,
+                  enrolledByAdminEmail: manualAdminEmail,
+                  enrolledByAdminName: manualAdminName,
+                }
+              : {}),
           },
           createdAt: now,
           updatedAt: now,
@@ -723,6 +744,14 @@ export function createPaymentsRouter() {
         }
       }
 
+      const adminSession = (req as any).adminSession as
+        | { email?: string; username?: string; name?: string }
+        | undefined;
+      const enrolledByAdminEmail = String(adminSession?.email || '').trim().toLowerCase();
+      const enrolledByAdminName = String(
+        adminSession?.name || adminSession?.username || 'Admin'
+      ).trim();
+
       const nowDate = new Date();
       const now = nowDate.toISOString();
       const expiresAt = computeCourseExpiryDate(course, nowDate);
@@ -750,6 +779,8 @@ export function createPaymentsRouter() {
             mode: 'ADMIN_OFFLINE_ADMISSION',
             offlineAdmission: true,
             enrolledByAdmin: true,
+            enrolledByAdminEmail,
+            enrolledByAdminName,
             offlineReceiptNo: receiptNote || null,
             studentName: student.full_name,
             studentRoll: student.studentId,
@@ -805,6 +836,8 @@ export function createPaymentsRouter() {
             trxId,
             groupJoinCode: enrollment.groupJoinCode,
             studentRoll: student.studentId,
+            enrolledByAdminEmail,
+            enrolledByAdminName,
           },
           createdAt: now,
         });

@@ -10,6 +10,7 @@ interface InvoiceProps {
   date: string;
   transactionId: string;
   gateway?: string;
+  enrolledByAdminEmail?: string;
   fbGroupUrl?: string;
   telegramGroupUrl?: string;
   groupJoinCode?: string | null;
@@ -30,6 +31,7 @@ export const InvoiceTemplate = React.forwardRef<HTMLDivElement, InvoiceProps>(
       date,
       transactionId,
       gateway,
+      enrolledByAdminEmail,
       fbGroupUrl,
       telegramGroupUrl,
       groupJoinCode,
@@ -134,6 +136,25 @@ export const InvoiceTemplate = React.forwardRef<HTMLDivElement, InvoiceProps>(
               </p>
             </div>
           </div>
+
+          {(gateway === 'OFFLINE' || Boolean(enrolledByAdminEmail)) && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/75 px-5 py-3.5 flex items-center justify-between gap-4">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-800">
+                  Offline Paid &amp; Enrolled Via Admin
+                </p>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  This student paid offline and enrolled in this course through the Admin:
+                </p>
+                <p className="text-sm font-black text-slate-950 mt-1 break-all">
+                  <strong>{enrolledByAdminEmail || 'Admin Panel'}</strong>
+                </p>
+              </div>
+              <span className="shrink-0 text-[10px] font-black uppercase tracking-widest bg-emerald-600 text-white px-3 py-1.5 rounded-lg">
+                Offline Verified
+              </span>
+            </div>
+          )}
 
           <div>
             <table className="w-full border-collapse">

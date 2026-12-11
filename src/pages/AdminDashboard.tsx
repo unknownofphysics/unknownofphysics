@@ -93,6 +93,7 @@ interface GroupVerificationRecord {
   amountPaidBdt?: number;
   gateway?: string;
   transactionId?: string;
+  enrolledByAdminEmail?: string;
 }
 
 interface MentorDemoClass {
@@ -586,6 +587,7 @@ export default function AdminDashboard() {
           price: e.amountPaidBdt ?? 0,
           gateway: e.gateway || 'AUTO',
           transaction_id: e.transactionId || e.orderId || e.id,
+          enrolledByAdminEmail: e.enrolledByAdminEmail || '',
           enrolled_at: e.enrolledAt,
           groupJoinCode: e.groupJoinCode || '',
           groupVerificationStatus: e.groupVerificationStatus || 'PENDING',
@@ -8469,6 +8471,9 @@ function doPost(e) {
                     date={curr.enrolled_at ? curr.enrolled_at.split('T')[0] : new Date().toLocaleDateString()}
                     transactionId={matchedVerification?.transactionId || curr.transaction_id || 'N/A'}
                     gateway={matchedVerification?.gateway || curr.gateway}
+                    enrolledByAdminEmail={
+                      matchedVerification?.enrolledByAdminEmail || curr.enrolledByAdminEmail
+                    }
                     fbGroupUrl={matchedVerification?.fbGroupUrl || matchedCourse?.fbGroupUrl || curr.fbGroupUrl}
                     telegramGroupUrl={matchedVerification?.telegramGroupUrl || matchedCourse?.telegramGroupUrl || curr.telegramGroupUrl}
                     groupJoinCode={matchedVerification?.groupJoinCode || curr.groupJoinCode}

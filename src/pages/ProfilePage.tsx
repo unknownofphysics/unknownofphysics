@@ -152,6 +152,7 @@ export default function ProfilePage() {
               price: e.amountPaidBdt ?? '0',
               gateway: e.gateway || undefined,
               transaction_id: e.transactionId || e.orderId || e.id,
+              enrolledByAdminEmail: e.enrolledByAdminEmail || '',
               groupJoinCode: e.groupJoinCode || null,
               groupVerificationStatus: e.groupVerificationStatus || 'PENDING',
               groupMemberHandle: e.groupMemberHandle || null,
@@ -872,6 +873,7 @@ export default function ProfilePage() {
                               date={enrolledDate}
                               transactionId={en.transaction_id || 'N/A'}
                               gateway={en.gateway}
+                              enrolledByAdminEmail={en.enrolledByAdminEmail}
                               fbGroupUrl={en.fbGroupUrl}
                               telegramGroupUrl={en.telegramGroupUrl}
                               groupJoinCode={en.groupJoinCode}
